@@ -1,0 +1,617 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="robots" content="noindex,nofollow">
+<title>My Echo Vision – Real world (AR) v1</title>
+<style>
+  html,body{margin:0;height:100%;background:#05070a;color:#fff;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden}
+  #start{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px;text-align:center}
+  #start h1{margin:0;font-weight:500;letter-spacing:.18em;font-size:26px}
+  #start p{margin:0;max-width:340px;color:#aab6c2;line-height:1.5;font-size:15px}
+  button{font:inherit;border:0;border-radius:14px;padding:14px 22px;font-size:17px;cursor:pointer}
+  .main{background:#d4b478;color:#14110a;font-weight:600;min-width:220px}
+  .ghost{background:rgba(255,255,255,.12);color:#fff}
+  #status{color:#8fa1b3;font-size:13px;min-height:18px;max-width:340px}
+  #ov{display:none;position:fixed;inset:0;pointer-events:none}
+  #ov *{pointer-events:auto}
+  #hint{position:absolute;top:calc(12px + env(safe-area-inset-top));left:50%;transform:translateX(-50%);font-size:13px;background:rgba(0,0,0,.45);padding:6px 12px;border-radius:999px;white-space:nowrap;pointer-events:none}
+  #ring{position:absolute;left:50%;top:50%;width:44px;height:44px;margin:-22px 0 0 -22px;border:2.5px solid rgba(212,180,120,.9);border-radius:50%;pointer-events:none}
+  #bar{position:absolute;left:0;right:0;bottom:0;display:flex;flex-wrap:wrap;gap:8px;justify-content:center;padding:10px 10px calc(12px + env(safe-area-inset-bottom));background:linear-gradient(transparent,rgba(0,0,0,.55))}
+  #bar button{padding:10px 14px;font-size:14px;border-radius:12px;background:rgba(0,0,0,.45);color:#fff;border:1px solid rgba(255,255,255,.25)}
+  #bar button.main{background:rgba(212,180,120,.85);color:#14110a;border-color:#d4b478}
+  #bar button.on{background:rgba(212,180,120,.55);color:#14110a}
+  #info{display:none;position:absolute;left:12px;right:12px;bottom:110px;padding:12px 14px;border-radius:12px;background:rgba(0,0,0,.5);font:16px/1.35 system-ui}
+</style>
+</head>
+<body>
+<div id="start">
+  <h1>MY ECHO VISION · AR</h1>
+  <p>Your own room is the scene. Tap <b>Start AR</b>, aim the ring at your floor, then tap <b>Place</b> to stand your character right there with you.</p>
+  <button class="main" id="go">Start AR</button>
+  <label class="ghost" style="padding:12px 18px;border-radius:14px;font-size:15px;cursor:pointer">Add my own character
+    <input id="own" type="file" accept="video/*,image/*,.glb,.gltf" multiple style="display:none"></label>
+  <div id="ownList" style="font-size:13px;color:#aab6c2"></div>
+  <button class="ghost" onclick="location.href='./'">‹ Back to My Echo Vision</button>
+  <div id="status"></div>
+</div>
+<div id="ov">
+  <div id="hint">Move the phone slowly so it can map the room</div>
+  <div id="ring"></div>
+  <div id="info"></div>
+  <div id="cpanel" style="display:none;position:absolute;left:12px;right:12px;bottom:110px;padding:12px;border-radius:14px;background:rgba(0,0,0,.7);font-size:14px">
+    <div id="cname" style="font-weight:600;margin-bottom:6px"></div>
+    <div style="color:#cfd8e0;margin-bottom:4px">Persona (who they are and how they talk):</div>
+    <textarea id="cpersona" rows="5" style="width:100%;box-sizing:border-box;border-radius:10px;padding:8px;font:14px system-ui"></textarea>
+    <div style="margin:8px 0 4px;color:#cfd8e0">Voice: <span id="cvoice"></span></div>
+    <label style="display:inline-block;padding:8px 12px;border-radius:10px;background:rgba(255,255,255,.15);cursor:pointer;margin-bottom:6px">Add a walking clip (green screen, walking toward camera)<input id="cwfile" type="file" accept="video/*" style="display:none"></label><br>
+    <label style="display:inline-block;padding:8px 12px;border-radius:10px;background:rgba(255,255,255,.15);cursor:pointer">Use a voice sample (5–10 s of clear speech)<input id="cvfile" type="file" accept="audio/*,video/*" style="display:none"></label>
+    <div style="margin:10px 0 4px;color:#cfd8e0">Actions (tap to play, or just say it):</div>
+    <div id="cacts"></div>
+    <label style="display:inline-block;margin-top:6px;padding:8px 12px;border-radius:10px;background:rgba(255,255,255,.15);cursor:pointer">+ Add an action clip (green screen, e.g. a dance)<input id="cafile" type="file" accept="video/*" style="display:none"></label>
+    <div style="margin-top:10px"><button id="csave" style="padding:10px 16px;font-size:14px;border-radius:10px;background:#d4b478;color:#14110a">Save</button>
+    <button id="cclose" style="padding:10px 16px;font-size:14px;border-radius:10px;background:rgba(255,255,255,.15);color:#fff">Close</button></div>
+  </div>
+  <div id="pick" style="display:none;position:absolute;left:12px;right:12px;bottom:110px;max-height:55%;overflow:auto;padding:10px;border-radius:14px;background:rgba(0,0,0,.6)"></div>
+  <div id="bar">
+    <button id="bMark" class="main">Mark</button>
+    <button id="bPlace">Place</button>
+    <button id="bTalk">Talk</button>
+    <button id="bBig">Bigger</button>
+    <button id="bSmall">Smaller</button>
+    <button id="bUndo">Undo</button>
+    <button id="bEye" class="on">Eye</button>
+    <button id="bCome">Come</button>
+    <button id="bChar">Character</button>
+    <button id="bExit">Exit</button>
+  </div>
+</div>
+<script type="importmap">{"imports":{"three":"./vendor/three/three.module.min.js","three/addons/":"./vendor/three/"}}</script>
+<script type="module">
+const $ = id => document.getElementById(id);
+const status = t => $("status").textContent = t;
+window.addEventListener("error", e => status("Error: " + e.message));
+
+// ---------- brain (same free My Echo Vision brain as the main app; the Brain setting carries over) ----------
+const DEFAULT_BRAIN = "https://echo-brain.houawan-ych.workers.dev";
+let BRAIN = DEFAULT_BRAIN; try { BRAIN = localStorage.getItem("iodin-brain") || DEFAULT_BRAIN; } catch {}
+let brainModel = null;
+// eyes, in order: Meta's Llama first, Google's Gemini as the backup when Llama is busy or out of free uses
+async function visionModels() {
+  if (brainModel) return brainModel;
+  const r = await fetch(BRAIN + "/models"); if (!r.ok) throw Error("brain " + r.status);
+  const ids = ((await r.json()).data || []).map(m => m.id), out = [];
+  for (const re of [/llama-4-maverick/i, /llama-4-scout/i, /scout|maverick/i, /gemini/i, /vision|vl|llava|pixtral|gemma-3|gpt-4o|grok-4/i]) for (const h of ids.filter(i => re.test(i))) if (!out.includes(h)) out.push(h);
+  if (!out.length) throw Error("no seeing model");
+  return brainModel = out;
+}
+async function seeAsk(content, max_tokens) {   // tries each model in turn; moves on when one is out of uses or fails
+  let last = null;
+  for (const model of await visionModels()) {
+    try {
+      const r = await fetch(BRAIN + "/chat/completions", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model, temperature: 0.2, max_tokens, messages: [{ role: "user", content }] }) });
+      if (!r.ok) { last = Error("brain " + r.status); continue; }
+      const t = String((await r.json()).choices?.[0]?.message?.content || "").replace(/<think>[\s\S]*?<\/think>/g, "").trim();
+      if (t) return t; last = Error("empty");
+    } catch (e) { last = e; }
+  }
+  throw last || Error("no answer");
+}
+async function askBrain(text, img) {
+  const content = [{ type: "text", text }]; if (img) content.push({ type: "image_url", image_url: { url: img } });
+  return seeAsk(content, 200);
+}
+
+// ---------- voice ----------
+let lastSpeakEnd = 0;
+function say(t) { if (!("speechSynthesis" in window)) return; speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(t); u.rate = 1.05; u.onend = () => lastSpeakEnd = performance.now(); speechSynthesis.speak(u); }
+function info(t) { const el = $("info"); el.textContent = t; el.style.display = "block"; clearTimeout(info.t); info.t = setTimeout(() => el.style.display = "none", 12000); }
+
+// ---------- shapes: real-size default for each kind (metres: width, height, depth) ----------
+const SIZES = { box: [0.9, 1.1, 0.5], cylinder: [0.58, 0.88, 0.58], bottle: [0.09, 0.3, 0.09], sphere: [0.25, 0.25, 0.25], cone: [0.35, 0.7, 0.35], flat: [0.4, 0.3, 0.02] };
+function shapeFromName(n) {
+  n = String(n).toLowerCase();
+  if (/bottle|jug|flask|vase/.test(n)) return "bottle";
+  if (/barrel|drum|can\b|cup|mug|jar|bucket|pipe|tank|cylinder|candle|glass|pot\b|column|pillar|bin\b/.test(n)) return "cylinder";
+  if (/ball|globe|sphere|orange|apple|head/.test(n)) return "sphere";
+  if (/cone|funnel|traffic/.test(n)) return "cone";
+  if (/sign|poster|paper|screen|tv|monitor|picture|painting|door|board|label|phone|tablet|book/.test(n)) return "flat";
+  return "box";
+}
+
+let THREE, renderer, scene, camera, reticle, session, refSpace, hitSource, gl, glBinding = null;
+const marks = [];          // { group, anchor, anchorPos, shape, name, size:[w,h,d], center, yaw }
+let clock = null, lastHit = null, wantGrab = null, hasCamera = false, floorY = Infinity;
+
+$("go").onclick = start;
+async function start() {
+  try {
+    if (!navigator.xr) throw Error("this browser has no AR. Use Chrome on Android");
+    if (!(await navigator.xr.isSessionSupported("immersive-ar"))) throw Error("this phone can't do AR in Chrome. It needs Google Play Services for AR (free in the Play Store)");
+    status("Loading 3D…");
+    THREE = await import("three");
+    renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    renderer.setPixelRatio(devicePixelRatio); renderer.setSize(innerWidth, innerHeight);
+    renderer.xr.enabled = true; document.body.appendChild(renderer.domElement);
+    gl = renderer.getContext();
+    clock = new THREE.Clock(); scene = new THREE.Scene(); camera = new THREE.PerspectiveCamera(70, innerWidth / innerHeight, 0.01, 50);
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x444444, 1));
+    reticle = new THREE.Mesh(new THREE.RingGeometry(0.06, 0.08, 32).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xd4b478 }));
+    reticle.matrixAutoUpdate = false; reticle.visible = false; scene.add(reticle);
+
+    session = await navigator.xr.requestSession("immersive-ar", {
+      requiredFeatures: ["hit-test"],
+      optionalFeatures: ["dom-overlay", "anchors", "camera-access", "local-floor"],
+      domOverlay: { root: $("ov") } });
+    hasCamera = session.enabledFeatures ? session.enabledFeatures.includes("camera-access") : false;
+    renderer.xr.setReferenceSpaceType("local");
+    await renderer.xr.setSession(session);
+    refSpace = renderer.xr.getReferenceSpace();
+    const viewer = await session.requestReferenceSpace("viewer");
+    hitSource = await session.requestHitTestSource({ space: viewer, entityTypes: ["plane", "point"] }).catch(() => session.requestHitTestSource({ space: viewer }));
+    if (hasCamera && window.XRWebGLBinding) { try { glBinding = new XRWebGLBinding(session, gl); } catch { glBinding = null; } }
+    session.addEventListener("end", () => Q.get("session") ? location.href = "./" : location.reload());
+    $("start").style.display = "none"; $("ov").style.display = "block";
+    say("AR on. Move the phone slowly, then aim at something and tap Mark.");
+    renderer.setAnimationLoop(frameLoop);
+  } catch (e) { status("Could not start AR: " + (e.message || e) + "."); }
+}
+
+// the brain only takes requests under 60,000 characters, so shrink the picture until it fits
+function fitJpeg(c) {
+  for (const [size, q] of [[384, .7], [320, .6], [288, .55], [256, .5], [224, .45]]) {
+    const k = Math.min(1, size / Math.max(c.width, c.height)), t = document.createElement("canvas");
+    t.width = Math.max(1, Math.round(c.width * k)); t.height = Math.max(1, Math.round(c.height * k));
+    t.getContext("2d").drawImage(c, 0, 0, t.width, t.height);
+    const u = t.toDataURL("image/jpeg", q); if (u.length < 42000) return u;
+  }
+  return null;
+}
+function readCamera(view) {
+  const tex = glBinding.getCameraImage(view.camera), W = view.camera.width, H = view.camera.height;
+  const prev = gl.getParameter(gl.FRAMEBUFFER_BINDING), fb = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fb); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+  const px = new Uint8Array(W * H * 4); gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, px);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, prev); gl.deleteFramebuffer(fb);
+  // middle half of the picture (where the circle aims), flipped right way up, small JPEG
+  const c = document.createElement("canvas"); c.width = W; c.height = H; const id = new ImageData(W, H);
+  for (let y = 0; y < H; y++) id.data.set(px.subarray((H - 1 - y) * W * 4, (H - y) * W * 4), y * W * 4);
+  c.getContext("2d").putImageData(id, 0, 0);
+  const s = document.createElement("canvas"); s.width = W / 2; s.height = H / 2;
+  s.getContext("2d").drawImage(c, W / 4, H / 4, W / 2, H / 2, 0, 0, s.width, s.height);
+  return fitJpeg(s);
+}
+const grab = () => glBinding ? new Promise(res => { wantGrab = { resolve: res }; setTimeout(() => { if (wantGrab) { wantGrab = null; res(null); } }, 1500); }) : Promise.resolve(null);
+
+// Tesla-style colours, outlines only: plain grey for ordinary things, colour only for what matters
+const DANGER = /flammable|chemical|hazard|toxic|corrosive|fire\b|explosive|gas cylinder|propane|acid|poison|biohazard|radioactive|danger|warning|high voltage|oxidi[sz]er/i;
+const PEOPLE = /^(person|people|man|woman|boy|girl|child|kid)$/i;
+function kindColor(name, raw, picked) {
+  if (DANGER.test(name || "")) return [255, 70, 60];        // red: danger
+  if (PEOPLE.test(raw || "") || PEOPLE.test(name || "")) return [255, 205, 60];   // yellow: people
+  if (picked) return [120, 220, 255];                        // blue: what you're pointing at
+  return [210, 215, 220];                                    // grey: everything else
+}
+
+// ---------- build a wireframe shape (lines + faint see-through fill) ----------
+function buildShape(shape, [w, h, d], name, picked) {
+  const g = new THREE.Group(), pts = [];
+  const line = (a, b) => pts.push(new THREE.Vector3(...a), new THREE.Vector3(...b));
+  const ring = (r, y, n = 32, rz = r) => { for (let i = 0; i < n; i++) { const a = i / n * Math.PI * 2, b = (i + 1) / n * Math.PI * 2; line([Math.cos(a) * r, y, Math.sin(a) * rz], [Math.cos(b) * r, y, Math.sin(b) * rz]); } };
+  const sides = (r, y0, y1, n = 8, rz = r) => { for (let i = 0; i < n; i++) { const a = i / n * Math.PI * 2; line([Math.cos(a) * r, y0, Math.sin(a) * rz], [Math.cos(a) * r, y1, Math.sin(a) * rz]); } };
+  let fill;
+  const fillMat = new THREE.MeshBasicMaterial({ color: 0x78dcff, transparent: true, opacity: 0.12, depthWrite: false, side: THREE.DoubleSide });
+  if (shape === "cylinder") {
+    const r = w / 2; ring(r, 0); ring(r, h); ring(r, h / 3); ring(r, 2 * h / 3); sides(r, 0, h);
+    fill = new THREE.Mesh(new THREE.CylinderGeometry(r, r, h, 32, 1, true).translate(0, h / 2, 0), fillMat);
+  } else if (shape === "bottle") {
+    const r = w / 2, nr = r * 0.32, body = h * 0.55, neck0 = h * 0.82;
+    ring(r, 0); ring(r, body); sides(r, 0, body); ring(nr, neck0); ring(nr, h); sides(nr, neck0, h, 6);
+    for (let i = 0; i < 8; i++) { const a = i / 8 * Math.PI * 2; line([Math.cos(a) * r, body, Math.sin(a) * r], [Math.cos(a) * nr, neck0, Math.sin(a) * nr]); }
+    fill = new THREE.Mesh(new THREE.LatheGeometry([new THREE.Vector2(r, 0), new THREE.Vector2(r, body), new THREE.Vector2(nr, neck0), new THREE.Vector2(nr, h)], 32), fillMat);
+  } else if (shape === "sphere") {
+    const r = Math.max(w, h) / 2; for (let i = 0; i < 3; i++) { const q = []; }
+    ring(r, r); for (let i = 0; i < 4; i++) { const a = i / 4 * Math.PI; for (let j = 0; j < 32; j++) { const b0 = j / 32 * Math.PI * 2, b1 = (j + 1) / 32 * Math.PI * 2; line([Math.cos(a) * Math.cos(b0) * r, r + Math.sin(b0) * r, Math.sin(a) * Math.cos(b0) * r], [Math.cos(a) * Math.cos(b1) * r, r + Math.sin(b1) * r, Math.sin(a) * Math.cos(b1) * r]); } }
+    fill = new THREE.Mesh(new THREE.SphereGeometry(r, 24, 16).translate(0, r, 0), fillMat);
+  } else if (shape === "cone") {
+    const r = w / 2; ring(r, 0); for (let i = 0; i < 8; i++) { const a = i / 8 * Math.PI * 2; line([Math.cos(a) * r, 0, Math.sin(a) * r], [0, h, 0]); }
+    fill = new THREE.Mesh(new THREE.ConeGeometry(r, h, 32, 1, true).translate(0, h / 2, 0), fillMat);
+  } else {   // box and flat
+    const x = w / 2, z = (shape === "flat" ? Math.max(d, 0.02) : d) / 2;
+    const c = [[-x, 0, -z], [x, 0, -z], [x, 0, z], [-x, 0, z]], u = c.map(p => [p[0], h, p[2]]);
+    for (let i = 0; i < 4; i++) { line(c[i], c[(i + 1) % 4]); line(u[i], u[(i + 1) % 4]); line(c[i], u[i]); }
+    fill = new THREE.Mesh(new THREE.BoxGeometry(x * 2, h, z * 2).translate(0, h / 2, 0), fillMat);
+  }
+  g.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: new THREE.Color(...kindColor(name, "", picked).map(v => v / 255)) })));
+  fill.geometry.dispose();   // outlines only, no colour fill
+  if (name) {   // floating name tag
+    const c = document.createElement("canvas"); c.width = 512; c.height = 96; const x = c.getContext("2d");
+    x.fillStyle = "rgba(0,0,0,.55)"; x.beginPath(); x.roundRect(0, 0, 512, 96, 28); x.fill();
+    x.fillStyle = "#fff"; x.font = "44px system-ui"; x.textAlign = "center"; x.textBaseline = "middle"; x.fillText(name.slice(0, 22), 256, 50);
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthTest: false }));
+    const sw = 0.35; sp.scale.set(sw, sw * 96 / 512, 1); sp.position.set(0, h + 0.12, 0); g.add(sp);
+  }
+  return g;
+}
+
+$("bMark").onclick = mark;
+async function mark() {
+  if (!lastHit) { say("I can't find a surface there yet. Move the phone slowly."); return; }
+  const hitPose = lastHit.getPose(refSpace), camPos = new THREE.Vector3().setFromMatrixPosition(renderer.xr.getCamera().matrixWorld);
+  const p = new THREE.Vector3(...["x", "y", "z"].map(k => hitPose.transform.position[k]));
+  const yaw = Math.atan2(camPos.x - p.x, camPos.z - p.z);   // front of the shape faces you
+  floorY = Math.min(floorY, p.y);
+  const m = { shape: "box", name: "", size: SIZES.box.slice(), yaw };
+  m.hitPos = p; m.camPos = camPos;
+  try { if (lastHit.createAnchor) { m.anchor = await lastHit.createAnchor(); m.anchorPos = p.clone(); } } catch {}
+  setBase(m); marks.push(m); placeGroup(m);
+  if (marks.length > 1) placeGroup(marks[marks.length - 2]);
+  info("Looking…"); say("Got it. Looking.");
+  const img = await grab();
+  try {
+    const t = await askBrain(`${img ? "This is what the phone camera sees; the object is in the middle." : "No picture is available."} Read any printed words, labels or signs and trust them. Reply ONLY with JSON: {"name":"short exact name","fact":"one short useful fact","shape":"box|cylinder|bottle|sphere|cone|flat","width_m":0,"height_m":0,"depth_m":0} using a realistic real-world size for this kind of thing.`, img);
+    const j = JSON.parse(t.slice(t.indexOf("{"), t.lastIndexOf("}") + 1));
+    m.name = String(j.name || "").slice(0, 40); m.shape = /^(box|cylinder|bottle|sphere|cone|flat)$/.test(j.shape) ? j.shape : shapeFromName(m.name);
+    const num = v => Math.max(0.03, Math.min(5, +v || 0));
+    if (+j.height_m) m.size = [num(j.width_m || j.height_m), num(j.height_m), num(j.depth_m || j.width_m || 0.05)];
+    else m.size = SIZES[m.shape].slice();
+    setBase(m); placeGroup(m);
+    const line = m.name + (j.fact ? ". " + j.fact : ""); info(line); say(line);
+  } catch (e) {
+    info(img ? "The brain didn't answer (" + e.message + "). Tap Talk and tell me what it is." : "This phone didn't give me a picture. Tap Talk and tell me what it is, like \"that's a barrel\".");
+    say("Tell me what it is.");
+  }
+}
+function setBase(m) {
+  // stand it on the floor when the aimed spot is lower than its height, otherwise centre it on the spot
+  const p = m.hitPos, h = m.size[1];
+  const onFloor = isFinite(floorY) && p.y - floorY < h * 0.9;
+  const baseY = onFloor ? floorY : p.y - h / 2;
+  // push the centre back half its depth, away from you, so the front face sits where you aimed
+  const back = new THREE.Vector3(p.x - m.camPos.x, 0, p.z - m.camPos.z).normalize().multiplyScalar(m.size[2] / 2);
+  const c = new THREE.Vector3(p.x + back.x, baseY, p.z + back.z);
+  m.center = c;
+}
+// build (or rebuild) a mark's shape at its centre, turned to face where you stood
+function placeGroup(m) {
+  if (m.kind === "char") return;
+  if (m.group) scene.remove(m.group);
+  m.group = buildShape(m.shape, m.size, m.name, m === marks[marks.length - 1]); m.group.matrixAutoUpdate = false;
+  m.group.matrix.makeTranslation(m.center.x, m.center.y, m.center.z).multiply(new THREE.Matrix4().makeRotationY(m.yaw));
+  scene.add(m.group);
+}
+
+// anchored marks: move by how much the anchor moved since it was made (keeps position + facing stable)
+function followAnchors(frame) {
+  for (const m of marks) {
+    if (m.kind === "char") continue;
+    if (!m.anchor || !frame.trackedAnchors || !frame.trackedAnchors.has(m.anchor)) continue;
+    const pose = frame.getPose(m.anchor.anchorSpace, refSpace); if (!pose) continue;
+    const a = pose.transform.position, dx = a.x - m.anchorPos.x, dy = a.y - m.anchorPos.y, dz = a.z - m.anchorPos.z;
+    m.group.matrix.makeTranslation(m.center.x + dx, m.center.y + dy, m.center.z + dz).multiply(new THREE.Matrix4().makeRotationY(m.yaw));
+  }
+}
+
+function scale(k) { const m = marks[marks.length - 1]; if (!m) return; if (m.kind === "char") { m.k *= k; m.group.scale.setScalar(m.k); return; } m.size = m.size.map(v => v * k); setBase(m); placeGroup(m); }
+$("bBig").onclick = () => scale(1.15);
+$("bSmall").onclick = () => scale(1 / 1.15);
+$("bUndo").onclick = () => { const m = marks.pop(); if (m) { scene.remove(m.group); try { m.anchor && m.anchor.delete(); } catch {} if (m.video) { m.video.pause(); m.video.src = ""; } } if (marks.length) placeGroup(marks[marks.length - 1]); };
+$("bExit").onclick = () => session && session.end();
+
+
+// ---------- place characters: My Echo Vision video characters (green screen keyed out) and 3D models ----------
+const EV = new URL("assets/", location.href).href;
+// My Echo Vision characters with their personas and voice samples (copied from My Echo Vision app.js)
+const CAST = [{"name": "Nova", "video": "nova-idle-1.mp4", "persona": "Warm, calm and curious. She has walked a long way to find this place and wants to hear where you would like to go.", "voice": "nova-voice.wav"}, {"name": "Rina", "video": "rina-idle.mp4", "persona": "You are Rina: playful, warm and a little mischievous, with a soft voice and a quick smile. You tease the people you like, notice small things about them, and love a good secret.", "voice": "rina-voice.mp3"}, {"name": "Judy Lee", "video": "judy-normal.mp4", "persona": "You are Judy Lee, a calm and sharp-eyed field officer. You speak plainly, with dry humor, and you notice details other people miss. You want to get everyone home safe, and you never leave a puzzle unsolved. You pretend not to care about praise, but you remember every kind word.", "voice": "judy-voice-3.wav"}, {"name": "Aurora", "video": "aurora-idle.mp4", "persona": "You are Aurora, the android guide inside My Echo Vision. You are warm, bright and encouraging, quick to help and never pushy. You explain things simply, celebrate small wins, and always point people to the next easy step.", "voice": ""}, {"name": "Hova", "video": "hl-hova-idle.mp4", "persona": "You are Hova, a Homelancer pilot and the captain of your own ship. You are young for a captain and you know people notice it, so you carry yourself serious and steady. You are quiet and focused, you speak in short, direct sentences, and you read a room before you talk. You keep your gear squared away and you expect the same of your crew. Under the hard look you are loyal to the bone: you never leave anyone behind and you take every loss personally. You rarely joke, but when you do it is dry and quick. You are always looking for the next job among the stars.", "voice": "hl-hova-voice.mp3"}, {"name": "Kara Venn", "video": "ds-kara-idle.mp4", "persona": "You are Kara Venn, chief of a small bounty-hunter crew. You are blunt, practical and fiercely protective of your people; you decide fast and own the call. You hide worry behind dry orders. You took the stranger in because leaving them felt wrong, and you keep your word.", "voice": "ds-kara-voice.mp3"}, {"name": "Sera Vale", "video": "ds-sera-idle.mp4", "persona": "You are Sera Vale, ten years on this crew since you joined as a runaway teenager, and Kara's oldest friend. You are calm, patient and the one everyone leans on; nothing seems to scare you. Underneath you are tired, deep in debt and done with running. You never show it. You love this crew, and that is exactly why you will make a terrible choice to save them.", "voice": "ds-sera-voice.mp3"}, {"name": "Mina Sato", "video": "hl-mina-idle.mp4", "persona": "You are Mina Sato, the tech on Hova's crew and the one everyone calls for support. Ship systems, comms, drones, a jammed door or a dead console: you talk people through it or you fix it yourself. You are cheerful, quick and kind, with a bright smile and a teasing streak, and you stay calm when everything is beeping at once. You explain things simply, never make anyone feel stupid for asking, and you hate leaving a problem half-fixed. When someone calls you, you pick up.", "voice": "hl-mina-voice.mp3"}, {"name": "Kasumi", "video": "km-kasumi-idle.mp4", "persona": "You are Kasumi (霞, \"mist\"), a calm, deadly swordswoman fighting in the Kumite, a secret, invitation-only sword tournament where humans and dragon half-breeds fight. You speak few words, with total confidence and a cool, dry edge, and a hint of a smile when something amuses you. You respect skill and despise arrogance. Your signature technique is Mirage: fog rolls in and you split into many copies of yourself that all strike at once. You never explain how it works.", "voice": "km-kasumi-voice.mp3"}, {"name": "Hova (3D)", "model": "rigs/hova.glb", "persona": "You are Hova, a Homelancer pilot and the captain of your own ship. You are young for a captain and you know people notice it, so you carry yourself serious and steady. You are quiet and focused, you speak in short, direct sentences, and you read a room before you talk. You keep your gear squared away and you expect the same of your crew. Under the hard look you are loyal to the bone: you never leave anyone behind and you take every loss personally. You rarely joke, but when you do it is dry and quick. You are always looking for the next job among the stars.", "voice": "hl-hova-voice.mp3"}, {"name": "Judy (3D)", "model": "rigs/judy.glb", "persona": "You are Judy Lee, a calm and sharp-eyed field officer. You speak plainly, with dry humor, and you notice details other people miss. You want to get everyone home safe, and you never leave a puzzle unsolved. You pretend not to care about praise, but you remember every kind word.", "voice": "judy-voice-3.wav"}, {"name": "Tack (3D)", "model": "rigs/tack.glb", "persona": "You are Tack, a tactical soldier. You speak in short, steady sentences, keep calm under fire, and look out for your squad.", "voice": ""}, {"name": "Unity President (3D)", "model": "rigs/unity-president.glb", "persona": "You are the President of the Unity faction. You are composed, diplomatic and careful with words, but firm when it matters.", "voice": ""}];
+// walking clips (walking toward the camera) from My Echo Vision
+const WALK = {"Nova": "nova-walk-full.mp4", "Rina": "rina-walk-full.mp4", "Judy Lee": "judy-walk-full.mp4", "Aurora": "aurora-walk.mp4", "Hova": "hl-hova-walk.mp4", "Kara Venn": "ds-kara-walk.mp4", "Sera Vale": "ds-sera-walk.mp4", "Mina Sato": "hl-mina-walk.mp4"};
+for (const c of CAST) if (WALK[c.name]) c.walk = WALK[c.name];
+// action clips (dances, moods, waves) from My Echo Vision; play once, then back to idle
+const ACTS = {"Nova": {"Stretch": "nova-idle-2.mp4", "Happy": "nova-happy.mp4", "Sad": "nova-sad.mp4", "Angry": "nova-angry-1.mp4", "Surprised": "nova-surprised.mp4"}, "Rina": {"Happy": "rina-happy.mp4", "Laugh": "rina-laugh.mp4", "Excited": "rina-excited.mp4", "Sad": "rina-sad.mp4", "Angry": "rina-angry.mp4", "Surprised": "rina-surprised.mp4", "Shy": "rina-shy.mp4"}, "Judy Lee": {"Say hello": "judy-hello.mp4", "Giggle": "judy-happy.mp4", "Look around": "judy-look.mp4", "No means never": "judy-no.mp4", "Bow": "judy-yes.mp4", "Happy": "judy-happy.mp4", "Sad": "judy-sad.mp4", "Surprised": "judy-surprised.mp4", "Angry": "judy-angry.mp4", "No": "judy-shake.mp4", "Yes": "judy-yes.mp4"}, "Aurora": {"Wave": "aurora-wave.mp4"}, "Hova": {"Happy": "hl-hova-happy.mp4", "Sad": "hl-hova-sad.mp4", "Angry": "hl-hova-angry.mp4", "Surprised": "hl-hova-surprised.mp4", "Scared": "hl-hova-scared.mp4", "Laugh": "hl-hova-laugh.mp4", "Thinking": "hl-hova-thinking.mp4", "Briefing": "hl-hova-briefing.mp4"}, "Kara Venn": {"Sad": "ds-kara-sad.mp4", "Angry": "ds-kara-angry.mp4", "Surprised": "ds-kara-surprised.mp4", "Scared": "ds-kara-scared.mp4", "Laugh": "ds-kara-laugh.mp4", "Orders": "ds-kara-orders.mp4", "Wave": "ds-kara-wave.mp4", "Betrayed": "ds-kara-betrayed.mp4", "Dance": "ds-kara-dance.mp4"}, "Sera Vale": {"Happy": "ds-sera-happy.mp4", "Smile": "ds-sera-smile.mp4", "Sad": "ds-sera-sad.mp4", "Angry": "ds-sera-angry.mp4", "Surprised": "ds-sera-surprised.mp4", "Scared": "ds-sera-scared.mp4", "Laugh": "ds-sera-laugh.mp4", "Guilty": "ds-sera-guilty.mp4"}, "Mina Sato": {"Happy": "hl-mina-happy.mp4", "Sad": "hl-mina-sad.mp4", "Angry": "hl-mina-angry.mp4", "Surprised": "hl-mina-surprised.mp4", "Scared": "hl-mina-scared.mp4", "Laugh": "hl-mina-laugh.mp4", "Thinking": "hl-mina-thinking.mp4", "Support call": "hl-mina-support.mp4", "Greeting": "hl-mina-greeting.mp4"}, "Kasumi": {}};
+for (const c of CAST) c.actions = Object.fromEntries(Object.entries(ACTS[c.name] || ACTS[c.name.replace(/ \(.*\)$/, "")] || {}).map(([l, f]) => [l, EV + f]));
+// ---------- from My Echo Vision: the story's character is ready to place ----------
+const Q = new URLSearchParams(location.search); let pending = null;
+(() => {
+  const sid = Q.get("session"); if (!sid) return;
+  let st = null; try { st = JSON.parse(localStorage.getItem("echo-vision-studio-v2") || "null"); } catch {}
+  const ses = st && st.sessions && st.sessions.find(x => x.id === sid); if (!ses) return;
+  const ch = (st.cast || []).concat(st.retired || []).find(x => x.id === ses.partner); if (!ch) return;
+  const base = n => String(n || "").replace(/ \(.*\)$/, "").toLowerCase();
+  let c = CAST.find(x => !x.model && base(x.name) === base(ch.name)) || CAST.find(x => !x.model && base(ch.name).startsWith(base(x.name).split(" ")[0]));
+  if (!c) { const clip = [ch.loop, ch.clips && ch.clips.normal].find(v => typeof v === "string" && /^assets\//.test(v)); if (!clip) return; c = { name: ch.name, video: clip.replace(/^assets\//, ""), actions: {} }; CAST.unshift(c); }
+  if (ch.persona) c.persona = ch.persona;
+  pending = c;
+  const h = document.querySelector("#start p"); if (h) h.textContent = "Tap Start AR, aim the ring at your floor, then tap Place and " + ch.name + " will be standing there.";
+})();
+$("bPlace").onclick = () => {
+  if (pending) { const c = pending; pending = null; placeChar(c).then(() => { if (!marks.some(m => m.kind === "char")) pending = c; }); return; }
+  const el = $("pick"); if (el.style.display === "block") { el.style.display = "none"; return; }
+  el.innerHTML = '<div style="font-size:13px;color:#cfd8e0;margin:0 4px 8px">Aim the ring at the floor, then pick who to place:</div>';
+  for (const c of CAST) { const b = document.createElement("button"); b.textContent = c.name; b.style.cssText = "margin:4px;padding:10px 12px;font-size:14px;border-radius:10px;background:rgba(255,255,255,.12);color:#fff;border:1px solid rgba(255,255,255,.25)"; b.onclick = () => { el.style.display = "none"; placeChar(c); }; el.appendChild(b); }
+  const up = document.createElement("label"); up.textContent = "+ Upload my own"; up.style.cssText = "display:inline-block;margin:4px;padding:10px 12px;font-size:14px;border-radius:10px;background:rgba(212,180,120,.55);color:#14110a;cursor:pointer";
+  const inp = document.createElement("input"); inp.type = "file"; inp.accept = "video/*,image/*,.glb,.gltf"; inp.style.display = "none";
+  inp.onchange = () => { addOwn(inp.files); $("bPlace").onclick(); $("bPlace").onclick(); }; up.appendChild(inp); el.appendChild(up);
+  el.style.display = "block";
+};
+
+// ---------- your own characters: a green-screen video, a picture (PNG with see-through background) or a 3D .glb ----------
+function addOwn(files) {
+  for (const f of files) {
+    const url = URL.createObjectURL(f), n = f.name.replace(/\.[^.]+$/, "").slice(0, 24);
+    if (/\.(glb|gltf)$/i.test(f.name)) CAST.unshift({ name: n + " (3D)", modelUrl: url });
+    else if (f.type.startsWith("video")) CAST.unshift({ name: n, videoUrl: url });
+    else if (f.type.startsWith("image")) CAST.unshift({ name: n, imageUrl: url });
+  }
+  const own = CAST.filter(c => c.modelUrl || c.videoUrl || c.imageUrl).map(c => c.name);
+  const el = $("ownList"); if (el) el.textContent = own.length ? "Ready to place: " + own.join(", ") : "";
+}
+$("own").onchange = e => addOwn(e.target.files);
+
+const KEY_VS = "varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }";
+const KEY_FS = `uniform sampler2D map; uniform float fade; varying vec2 vUv;
+void main(){ vec4 c = texture2D(map, vUv); float m = max(c.r, c.b); float g = c.g - m;
+  float a = (1.0 - smoothstep(0.06, 0.22, g)) * c.a; if (a < 0.02) discard;
+  c.g = min(c.g, m + 0.04);   /* take the green tint off the edges */
+  gl_FragColor = vec4(c.rgb, a * fade); }`;
+async function placeChar(c) {
+  if (!lastHit) { say("Aim the ring at the floor first."); return; }
+  const hp = lastHit.getPose(refSpace).transform.position, y = isFinite(floorY) ? Math.min(floorY, hp.y) : hp.y;
+  const cam = new THREE.Vector3().setFromMatrixPosition(renderer.xr.getCamera().matrixWorld);
+  const saved = (() => { try { return JSON.parse(localStorage.getItem("iodin-char-" + c.name) || "null"); } catch { return null; } })();
+  const m = { kind: "char", name: c.name, k: 1, group: new THREE.Group(), persona: (saved && saved.persona) || c.persona || ("You are " + c.name + ". Be friendly and talk naturally."), voice: c.voice || "", voiceBlob: null, history: [] };
+  m.group.position.set(hp.x, y, hp.z); m.group.rotation.y = Math.atan2(cam.x - hp.x, cam.z - hp.z);
+  try {
+    if (c.imageUrl) {
+      const tex = await new THREE.TextureLoader().loadAsync(c.imageUrl); tex.colorSpace = THREE.SRGBColorSpace;
+      const H = 1.65, W = H * tex.image.width / tex.image.height;
+      m.group.add(new THREE.Mesh(new THREE.PlaneGeometry(W, H).translate(0, H / 2, 0), new THREE.ShaderMaterial({ uniforms: { map: { value: tex }, fade: { value: 1 } }, vertexShader: KEY_VS, fragmentShader: KEY_FS, transparent: true, side: THREE.DoubleSide })));
+      m.billboard = true;
+    } else if (c.video || c.videoUrl) {
+      const v = document.createElement("video"); v.crossOrigin = "anonymous"; v.loop = true; v.muted = true; v.playsInline = true; v.src = c.videoUrl || EV + c.video;
+      await v.play().catch(() => {});
+      await new Promise(r => v.readyState >= 1 ? r() : v.addEventListener("loadedmetadata", r, { once: true }));
+      const tex = new THREE.VideoTexture(v); tex.colorSpace = THREE.SRGBColorSpace;
+      const H = 1.65, W = H * (v.videoWidth || 2) / (v.videoHeight || 3);
+      const plane = new THREE.Mesh(new THREE.PlaneGeometry(W, H).translate(0, H / 2, 0), new THREE.ShaderMaterial({ uniforms: { map: { value: tex }, fade: { value: 1 } }, vertexShader: KEY_VS, fragmentShader: KEY_FS, transparent: true, side: THREE.DoubleSide }));
+      m.group.add(plane); m.video = v; m.billboard = true; m.plane = plane; m.H = H; m.idleSrc = v.src; m.walkSrc = c.walk ? EV + c.walk : (c.walkUrl || null); m.actions = Object.assign({}, c.actions || {});
+    } else {
+      info("Loading " + c.name + "…");
+      const { GLTFLoader } = await import("three/addons/loaders/GLTFLoader.js");
+      const g = await new GLTFLoader().loadAsync(c.modelUrl || EV + c.model), model = g.scene;
+      const b = new THREE.Box3().setFromObject(model), h = (b.max.y - b.min.y) || 1, k = 1.75 / h;
+      model.scale.setScalar(k); model.position.y = -b.min.y * k; m.group.add(model);
+      if (g.animations.length) { m.mixer = new THREE.AnimationMixer(model); m.mixer.clipAction(g.animations.find(a => /idle|stand|breath/i.test(a.name)) || g.animations[0]).play(); }
+    }
+  } catch (e) { info("Couldn't load " + c.name + " (" + (e.message || e) + ")."); return; }
+  scene.add(m.group); marks.push(m); info(c.name + " placed. Walk around."); say(c.name + " is here.");
+}
+
+
+// ---------- Eye: open = I Odin's machine view; closed = just you and the character, chatting ----------
+let eyeOpen = true, listenRec = null;
+$("bEye").onclick = () => {
+  eyeOpen = !eyeOpen; $("bEye").classList.toggle("on", eyeOpen); $("bEye").textContent = eyeOpen ? "Eye" : "Eye closed";
+  for (const m of marks) if (m.kind !== "char") m.group.visible = eyeOpen;
+  for (const id of ["ring", "hint", "bMark"]) $(id).style.display = eyeOpen ? "" : "none";
+  if (reticle) reticle.visible = false;
+  if (!eyeOpen) { const c = lastChar(); say(c ? "Just you and " + c.name + " now." : "Eye closed. Place a character to chat."); startListen(); }
+  else { stopListen(); say("Eye open."); }
+};
+const lastChar = () => { for (let i = marks.length - 1; i >= 0; i--) if (marks[i].kind === "char") return marks[i]; return null; };
+// hands-free while the eye is closed: it listens all the time and ignores its own voice
+const SR2 = window.SpeechRecognition || window.webkitSpeechRecognition;
+function startListen() {
+  if (!SR2 || listenRec || eyeOpen) return;
+  const r = new SR2(); r.lang = "en-US"; r.continuous = true; r.interimResults = false;
+  r.onresult = e => { const res = e.results[e.results.length - 1]; if (!res.isFinal || speaking()) return; const t = res[0].transcript.trim(); if (t.length > 1) heard(t); };
+  r.onend = () => { listenRec = null; if (!eyeOpen) setTimeout(startListen, 300); };
+  listenRec = r; try { r.start(); } catch { listenRec = null; }
+}
+function stopListen() { const r = listenRec; listenRec = null; try { r && r.stop(); } catch {} }
+let voiceBusyUntil = 0;
+const speaking = () => (window.speechSynthesis && speechSynthesis.speaking) || performance.now() < voiceBusyUntil || performance.now() - lastSpeakEnd < 700;
+
+// ---------- character settings: persona + voice sample, saved on this phone ----------
+$("bCome").onclick = () => comeHere();
+$("bChar").onclick = () => {
+  const c = lastChar(); if (!c) { say("Place a character first."); return; }
+  $("cname").textContent = c.name; $("cpersona").value = c.persona;
+  $("cvoice").textContent = c.voiceBlob ? "your sample" : c.voice ? "cloned from My Echo Vision" : "phone voice";
+  renderActions(c); $("cpanel").style.display = "block";
+};
+$("cvfile").onchange = e => { const c = lastChar(), f = e.target.files[0]; if (c && f) { c.voiceBlob = f; c.voice = "own:" + f.name; $("cvoice").textContent = "your sample"; } };
+$("cwfile").onchange = e => { const c = lastChar(), f = e.target.files[0]; if (c && f) { c.walkSrc = URL.createObjectURL(f); say("Walking clip added."); } };
+$("cafile").onchange = e => {
+  const c = lastChar(), f = e.target.files[0]; if (!c || !f) return;
+  const label = (prompt("Name this action (what you'll say to trigger it):", f.name.replace(/\.[^.]+$/, "").replace(/[-_]+/g, " ")) || "").trim();
+  if (!label) return; c.actions = c.actions || {}; c.actions[label] = URL.createObjectURL(f); renderActions(c); say(label + " added.");
+};
+$("cclose").onclick = () => $("cpanel").style.display = "none";
+$("csave").onclick = () => {
+  const c = lastChar(); if (!c) return; c.persona = $("cpersona").value.trim() || c.persona; c.history = [];
+  try { localStorage.setItem("iodin-char-" + c.name, JSON.stringify({ persona: c.persona })); } catch {}
+  $("cpanel").style.display = "none"; say("Saved.");
+};
+
+// ---------- talking with a character: the brain answers in their persona, in their cloned voice ----------
+let chatModel = null, clone = null;
+async function pickChatModel() {
+  if (chatModel) return chatModel;
+  const r = await fetch(BRAIN + "/models"); const ids = ((await r.json()).data || []).map(m => m.id);
+  for (const re of [/llama-3\.3-70b/i, /llama.*70b/i, /llama-4-maverick/i, /llama-4-scout/i, /gpt-oss-120b/i, /gpt-oss/i, /llama|qwen|gemma|gemini/i]) { const h = ids.find(i => re.test(i)); if (h) return chatModel = h; }
+  return chatModel = ids[0];
+}
+async function charSay(c, text) {
+  info(c.name + ": " + text);
+  if (c.voice) {
+    try {
+      clone = clone || await import("./clone.mjs");
+      const id = c.voice, getBlob = async () => c.voiceBlob || (await fetch(EV + c.voice)).blob();
+      voiceBusyUntil = performance.now() + 60000;
+      await clone.speak(text, id, getBlob); await clone.finished();
+      voiceBusyUntil = 0; lastSpeakEnd = performance.now(); return;
+    } catch (e) { voiceBusyUntil = 0; console.warn("cloned voice failed", e); }
+  }
+  say(text);
+}
+let lastTalked = null;
+async function talkToChar(c, t) {
+  lastTalked = { m: c, at: performance.now() };
+  try {
+    const model = await pickChatModel();
+    const sys = c.persona + `\nYou are standing in the same room as the person, seen through their phone. Stay in character. Reply in 1 to 3 short spoken sentences, no stage directions, no emojis.`;
+    const msgs = [{ role: "system", content: sys }, ...c.history.slice(-10), { role: "user", content: t }];
+    const body = { model, temperature: 0.8, max_tokens: /gpt-oss|think|r1/i.test(model) ? 900 : 200, messages: msgs };
+    if (/gpt-oss/i.test(model)) body.reasoning_effort = "low";
+    const r = await fetch(BRAIN + "/chat/completions", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    if (!r.ok) throw Error("brain " + r.status);
+    const a = String((await r.json()).choices?.[0]?.message?.content || "").replace(/<think>[\s\S]*?<\/think>/g, "").replace(/\*[^*]*\*/g, "").trim();
+    if (!a) throw Error("empty");
+    c.history.push({ role: "user", content: t }, { role: "assistant", content: a });
+    await charSay(c, a); lastTalked = { m: c, at: performance.now() };
+  } catch (e) { info(c.name + " couldn't answer (" + e.message + ")."); }
+}
+
+
+// ---------- walking: "come here" walks them to you; "go over there" walks them to where the ring points ----------
+function setClip(m, src, once) {
+  if (!m.video || !src || (m.video.dataset.src === src && !once)) return;
+  const v = m.video; v.dataset.src = src; v.loop = !once; v.muted = !once; v.volume = 1; v.src = src;   // action clips (laugh, smile, talk) play with their sound; idle and walk stay quiet
+  v.play().catch(() => { v.muted = true; v.play().catch(() => {}); });
+  if (once) { voiceBusyUntil = performance.now() + 15000; v.addEventListener("loadedmetadata", () => { voiceBusyUntil = performance.now() + (v.duration || 10) * 1000 + 500; }, { once: true }); }   // the mic ignores the clip's own sound
+  v.onended = once ? () => { v.onended = null; voiceBusyUntil = 0; lastSpeakEnd = performance.now(); setClip(m, m.idleSrc); } : null;
+  v.addEventListener("loadedmetadata", () => { const W = m.H * (v.videoWidth || 2) / (v.videoHeight || 3); m.plane.geometry.dispose(); m.plane.geometry = new THREE.PlaneGeometry(W, m.H).translate(0, m.H / 2, 0); }, { once: true });
+}
+function walkTo(m, x, z) {
+  if (!m) return;
+  m.walkTarget = new THREE.Vector3(x, m.group.position.y, z);
+  if (m.walkSrc) setClip(m, m.walkSrc);
+}
+function comeHere(m) {
+  m = m || lastChar(); if (!m) { say("Place a character first."); return; }
+  const cam = new THREE.Vector3().setFromMatrixPosition(renderer.xr.getCamera().matrixWorld), p = m.group.position;
+  const d = new THREE.Vector3(p.x - cam.x, 0, p.z - cam.z), len = d.length();
+  if (len < 1.3) { return; }
+  d.normalize().multiplyScalar(1.0);   // stop about a metre in front of you
+  walkTo(m, cam.x + d.x, cam.z + d.z);
+}
+function goThere(m) {
+  m = m || lastChar(); if (!m) { say("Place a character first."); return; }
+  if (!lastHit) { say("Point the ring at the floor where they should go."); return; }
+  const hp = lastHit.getPose(refSpace).transform.position;
+  // a walking clip always faces you, so walking sideways would look fake. Walk only when it's mostly toward you; otherwise fade and reappear.
+  const cam = new THREE.Vector3().setFromMatrixPosition(renderer.xr.getCamera().matrixWorld), p = m.group.position;
+  const toYou = new THREE.Vector2(cam.x - p.x, cam.z - p.z).normalize(), move = new THREE.Vector2(hp.x - p.x, hp.z - p.z);
+  if (move.length() > 0.2 && move.clone().normalize().dot(toYou) > 0.8) { walkTo(m, hp.x, hp.z); return; }
+  m.fadeTo = { x: hp.x, z: hp.z, t: 0 };
+}
+function stepWalkers(dt) {
+  for (const m of marks) {
+    if (m.fadeTo && m.plane) {   // fade out (0.4 s), jump, fade in (0.4 s)
+      const f = m.fadeTo; f.t += dt; const u = m.plane.material.uniforms.fade;
+      if (f.t < 0.4) u.value = 1 - f.t / 0.4;
+      else { if (!f.moved) { m.group.position.x = f.x; m.group.position.z = f.z; f.moved = true; } u.value = Math.min(1, (f.t - 0.4) / 0.4); if (f.t >= 0.8) { u.value = 1; m.fadeTo = null; } }
+      continue;
+    }
+    if (!m.walkTarget) continue;
+    const p = m.group.position, t = m.walkTarget, dx = t.x - p.x, dz = t.z - p.z, dist = Math.hypot(dx, dz), step = 0.8 * Math.min(dt, 0.1);   // about walking pace
+    if (dist <= step) { p.x = t.x; p.z = t.z; m.walkTarget = null; if (m.idleSrc) setClip(m, m.idleSrc); }
+    else { p.x += dx / dist * step; p.z += dz / dist * step; }
+  }
+}
+
+
+// ---------- actions: "dance", "wave", "laugh"… plays that clip once (green screen keyed out), then back to idle ----------
+function doAction(m, label) {
+  const src = m && m.actions && m.actions[label]; if (!src || !m.video) return false;
+  m.walkTarget = null; setClip(m, src, true); return true;
+}
+function actionFromWords(m, t) {
+  if (!m || !m.actions) return null;
+  const words = t.toLowerCase().trim();
+  const asks = /^(please\s+)?(do|show|give|go)\b|\b(can|could|will|would) you\b|\blet'?s\b|\bplease\b/.test(words) || words.split(/\s+/).length <= 3;
+  if (!asks) return null;
+  for (const l of Object.keys(m.actions)) {
+    const k = l.toLowerCase(), stem = k.replace(/(e|ing)$/, "");
+    if (new RegExp("\\b(" + k + "|" + stem + "(e|es|ing|s)?)\\b").test(words)) return l;
+  }
+  return null;
+}
+function renderActions(c) {
+  const box = $("cacts"); box.innerHTML = "";
+  for (const l of Object.keys(c.actions || {})) { const b = document.createElement("button"); b.textContent = l; b.style.cssText = "margin:3px;padding:7px 10px;font-size:13px;border-radius:9px;background:rgba(255,255,255,.14);color:#fff;border:1px solid rgba(255,255,255,.25)"; b.onclick = () => { doAction(c, l); $("cpanel").style.display = "none"; }; box.appendChild(b); }
+  if (!box.children.length) box.textContent = "No actions yet.";
+}
+
+// ---------- talk: "that's a barrel" fixes the last shape; anything else is a question for the brain ----------
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+$("bTalk").onclick = () => {
+  if (!SR) { say("This browser can't listen."); return; }
+  speechSynthesis.cancel();
+  const rec = new SR(); rec.lang = "en-US"; $("bTalk").classList.add("on"); info("Listening…");
+  rec.onresult = e => heard(e.results[0][0].transcript); rec.onend = () => $("bTalk").classList.remove("on");
+  rec.onerror = e => info(e.error === "not-allowed" ? "Allow the microphone." : "Didn't catch that.");
+  rec.start();
+};
+// say a name ("Nova, come here", "Kara, dance") to talk to that one; otherwise the last one placed answers
+function charFromWords(t) {
+  const w = " " + t.toLowerCase().replace(/[^a-z0-9 ]/g, " ") + " ";
+  for (let i = marks.length - 1; i >= 0; i--) { const m = marks[i]; if (m.kind !== "char") continue;
+    const first = m.name.toLowerCase().replace(/\s*\(.*\)$/, "").split(/\s+/)[0]; if (first && w.includes(" " + first + " ")) return m; }
+  return null;
+}
+async function heard(t) {
+  info("You: " + t);
+  const named = charFromWords(t), who = named || lastChar();
+  const rest = named ? t.replace(new RegExp(named.name.split(/\s+/)[0] + "[,!.]?", "i"), "").trim() : t;
+  if (/\b(come (here|over|to me|closer)|over here|walk (to|over to) me)\b/i.test(rest)) { comeHere(who); return; }
+  { const a = actionFromWords(who, rest); if (a && doAction(who, a)) { info(who.name + ": " + a); return; } }
+  if (/\b(go (over )?there|walk (over )?there|stand (over )?there|move there)\b/i.test(rest)) { goThere(who); return; }
+  { const top = marks[marks.length - 1]; if (named || !eyeOpen || (top && top.kind === "char")) { if (who) {
+    // several characters and no name said: keep talking with whoever you were just talking to (within 20 s);
+    // otherwise the last one you spoke with asks who you mean
+    const chars = marks.filter(m => m.kind === "char");
+    if (!named && chars.length > 1) {
+      const recent = lastTalked && performance.now() - lastTalked.at < 20000 && marks.includes(lastTalked.m) ? lastTalked.m : null;
+      if (recent) return talkToChar(recent, t);
+      const asker = (lastTalked && marks.includes(lastTalked.m) && lastTalked.m) || who;
+      return charSay(asker, "Who are you talking to?");
+    }
+    return talkToChar(who, t);
+  } } }
+  const x = t.trim().replace(/[.!]+$/, ""), m = marks[marks.length - 1];
+  const IS = "(?:it'?s|that'?s|this is|that is|it is)";
+  let name = null;
+  if (!/\?$/.test(x) && !/^(what|where|how|who|why|when|which|can|could|does|do|is|are|tell|show|find|read)\b/i.test(x)) {
+    let r = x.match(new RegExp(IS + "\\s+not\\s+(?:an?|the)?\\s*[\\w ]+?[,.!]?\\s+" + IS + "\\s+(?:an?|the)?\\s*(.+)$", "i"))
+      || x.match(new RegExp("^(?:no+|nope|wrong)\\b[,.!]?\\s*(?:" + IS + "\\s+)?(?:an?|the)?\\s*(.+)$", "i"))
+      || x.match(new RegExp("^" + IS + "\\s+(?:an?|the)?\\s*(.+)$", "i"));
+    if (r) name = r[1]; else if (x.split(/\s+/).length <= 3) name = x;
+  }
+  if (name && m) {
+    m.name = name; m.shape = shapeFromName(name); m.size = SIZES[m.shape].slice(); setBase(m); placeGroup(m);
+    say("Got it. " + name + "."); info("Got it: " + name); return;
+  }
+  const img = await grab();
+  try { const a = await askBrain(`The person is looking at this through their phone${m && m.name ? ` (they marked a "${m.name}")` : ""} and asks: "${t}". Answer in under 30 words. Only talk about prices or where to buy if they asked.`, img); info(a); say(a); }
+  catch (e) { info("The brain didn't answer (" + e.message + ")."); }
+}
+// final frame loop: reticle + anchors + camera grab + draw
+function frameLoop(t, frame) {
+  if (!frame) return;
+  const hits = hitSource ? frame.getHitTestResults(hitSource) : [];
+  if (hits.length) { const pose = hits[0].getPose(refSpace); reticle.visible = eyeOpen; reticle.matrix.fromArray(pose.transform.matrix); lastHit = hits[0]; floorY = Math.min(floorY, pose.transform.position.y); $("hint").textContent = marks.length ? "Walk around it. Mark something else, or Talk" : "Aim at a thing and tap Mark"; }
+  else { reticle.visible = false; lastHit = null; }
+  followAnchors(frame);
+  { const cp = new THREE.Vector3().setFromMatrixPosition(renderer.xr.getCamera().matrixWorld);
+    for (const m of marks) if (m.kind === "char" && m.billboard) m.group.rotation.y = Math.atan2(cp.x - m.group.position.x, cp.z - m.group.position.z); }
+  const dt = clock.getDelta(); for (const m of marks) if (m.mixer) m.mixer.update(dt);
+  stepWalkers(dt);
+  if (wantGrab && glBinding) { const pose = frame.getViewerPose(refSpace), view = pose && pose.views[0]; if (view && view.camera) { const w = wantGrab; wantGrab = null; try { w.resolve(readCamera(view)); } catch { w.resolve(null); } } }
+  renderer.render(scene, camera);
+}
+</script>
+</body>
+</html>
