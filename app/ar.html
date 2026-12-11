@@ -312,7 +312,7 @@ for (const c of CAST) if (WALK[c.name]) c.walk = WALK[c.name];
 const ACTS = {"Nova": {"Stretch": "nova-idle-2.mp4", "Happy": "nova-happy.mp4", "Sad": "nova-sad.mp4", "Angry": "nova-angry-1.mp4", "Surprised": "nova-surprised.mp4"}, "Rina": {"Happy": "rina-happy.mp4", "Laugh": "rina-laugh.mp4", "Excited": "rina-excited.mp4", "Sad": "rina-sad.mp4", "Angry": "rina-angry.mp4", "Surprised": "rina-surprised.mp4", "Shy": "rina-shy.mp4"}, "Judy Lee": {"Say hello": "judy-hello.mp4", "Giggle": "judy-happy.mp4", "Look around": "judy-look.mp4", "No means never": "judy-no.mp4", "Bow": "judy-yes.mp4", "Happy": "judy-happy.mp4", "Sad": "judy-sad.mp4", "Surprised": "judy-surprised.mp4", "Angry": "judy-angry.mp4", "No": "judy-shake.mp4", "Yes": "judy-yes.mp4"}, "Aurora": {"Wave": "aurora-wave.mp4"}, "Hova": {"Happy": "hl-hova-happy.mp4", "Sad": "hl-hova-sad.mp4", "Angry": "hl-hova-angry.mp4", "Surprised": "hl-hova-surprised.mp4", "Scared": "hl-hova-scared.mp4", "Laugh": "hl-hova-laugh.mp4", "Thinking": "hl-hova-thinking.mp4", "Briefing": "hl-hova-briefing.mp4"}, "Kara Venn": {"Sad": "ds-kara-sad.mp4", "Angry": "ds-kara-angry.mp4", "Surprised": "ds-kara-surprised.mp4", "Scared": "ds-kara-scared.mp4", "Laugh": "ds-kara-laugh.mp4", "Orders": "ds-kara-orders.mp4", "Wave": "ds-kara-wave.mp4", "Betrayed": "ds-kara-betrayed.mp4", "Dance": "ds-kara-dance.mp4"}, "Sera Vale": {"Happy": "ds-sera-happy.mp4", "Smile": "ds-sera-smile.mp4", "Sad": "ds-sera-sad.mp4", "Angry": "ds-sera-angry.mp4", "Surprised": "ds-sera-surprised.mp4", "Scared": "ds-sera-scared.mp4", "Laugh": "ds-sera-laugh.mp4", "Guilty": "ds-sera-guilty.mp4"}, "Mina Sato": {"Happy": "hl-mina-happy.mp4", "Sad": "hl-mina-sad.mp4", "Angry": "hl-mina-angry.mp4", "Surprised": "hl-mina-surprised.mp4", "Scared": "hl-mina-scared.mp4", "Laugh": "hl-mina-laugh.mp4", "Thinking": "hl-mina-thinking.mp4", "Support call": "hl-mina-support.mp4", "Greeting": "hl-mina-greeting.mp4"}, "Kasumi": {}};
 for (const c of CAST) c.actions = Object.fromEntries(Object.entries(ACTS[c.name] || ACTS[c.name.replace(/ \(.*\)$/, "")] || {}).map(([l, f]) => [l, EV + f]));
 // ---------- from My Echo Vision: the story's character is ready to place ----------
-const Q = new URLSearchParams(location.search); let pending = null;
+const Q = new URLSearchParams(location.search); let pending = null, autoBusy = false;
 (() => {
   const sid = Q.get("session"); if (!sid) return;
   let st = null; try { st = JSON.parse(localStorage.getItem("echo-vision-studio-v2") || "null"); } catch {}
@@ -323,7 +323,8 @@ const Q = new URLSearchParams(location.search); let pending = null;
   if (!c) { const clip = [ch.loop, ch.clips && ch.clips.normal].find(v => typeof v === "string" && /^assets\//.test(v)); if (!clip) return; c = { name: ch.name, video: clip.replace(/^assets\//, ""), actions: {} }; CAST.unshift(c); }
   if (ch.persona) c.persona = ch.persona;
   pending = c;
-  const h = document.querySelector("#start p"); if (h) h.textContent = "Tap Start AR, aim the ring at your floor, then tap Place and " + ch.name + " will be standing there.";
+  const h = document.querySelector("#start p"); if (h) h.textContent = "Tap Open camera and point it at your floor. " + ch.name + " appears right there in your room.";
+  $("go").textContent = "Open camera"; const up = $("own") && $("own").closest("label"); if (up) up.style.display = "none";
 })();
 $("bPlace").onclick = () => {
   if (pending) { const c = pending; pending = null; placeChar(c).then(() => { if (!marks.some(m => m.kind === "char")) pending = c; }); return; }
@@ -602,7 +603,7 @@ async function heard(t) {
 function frameLoop(t, frame) {
   if (!frame) return;
   const hits = hitSource ? frame.getHitTestResults(hitSource) : [];
-  if (hits.length) { const pose = hits[0].getPose(refSpace); reticle.visible = eyeOpen; reticle.matrix.fromArray(pose.transform.matrix); lastHit = hits[0]; floorY = Math.min(floorY, pose.transform.position.y); $("hint").textContent = marks.length ? "Walk around it. Mark something else, or Talk" : "Aim at a thing and tap Mark"; }
+  if (hits.length) { const pose = hits[0].getPose(refSpace); reticle.visible = eyeOpen; reticle.matrix.fromArray(pose.transform.matrix); lastHit = hits[0]; floorY = Math.min(floorY, pose.transform.position.y); if (pending && !autoBusy) { autoBusy = true; const c = pending; pending = null; placeChar(c).then(() => { if (marks.some(m => m.kind === "char")) { if (eyeOpen) $("bEye").onclick(); } else pending = c; autoBusy = false; }); } $("hint").textContent = marks.length ? "Walk around it. Mark something else, or Talk" : "Aim at a thing and tap Mark"; }
   else { reticle.visible = false; lastHit = null; }
   followAnchors(frame);
   { const cp = new THREE.Vector3().setFromMatrixPosition(renderer.xr.getCamera().matrixWorld);
