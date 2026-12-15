@@ -21,7 +21,7 @@ from starlette.background import BackgroundTask
 
 FACEFUSION_DIR = Path(os.environ.get("FACEFUSION_DIR", r"D:\hov-facefusion"))
 MODELS = {"ghost_1_256", "ghost_2_256", "ghost_3_256", "hyperswap_1b_256", "inswapper_128"}
-MAX_BYTES = 20_000_000
+MAX_BYTES = 100_000_000
 SWAP_KEY = os.environ.get("SWAP_KEY", "")          # a pass phrase only the owner's app knows (rented GPUs are public)
 PROVIDERS = os.environ.get("FF_PROVIDERS", "cuda")  # cuda on an NVIDIA card
 
@@ -73,6 +73,8 @@ def stop(x_swap_key: str = Header("")):
 @app.post("/swap")
 async def swap(source: UploadFile = File(...), target: UploadFile = File(...), model: str = Form("ghost_2_256"),
                source2: UploadFile | None = File(None), x_swap_key: str = Header("")):
+    global _last
+    _last = time.time()
     if SWAP_KEY and x_swap_key != SWAP_KEY:
         raise HTTPException(403, "Wrong engine key.")
     if model not in MODELS:
@@ -86,13 +88,24 @@ async def swap(source: UploadFile = File(...), target: UploadFile = File(...), m
         dst = work / (f"face{n}" + Path(up.filename or "face.png").suffix.lower())
         data = await up.read()
         if len(data) > MAX_BYTES:
-            raise HTTPException(413, "File too big (20 MB max).")
+            raise HTTPException(413, "File too big (100 MB max).")
         dst.write_bytes(data)
         faces.append(dst)
     data = await target.read()
     if len(data) > MAX_BYTES:
-        raise HTTPException(413, "File too big (20 MB max).")
+        raise HTTPException(413, "File too big (100 MB max).")
     tgt.write_bytes(data)
+    # Phones often record HEVC/H.265 or odd formats: turn any clip into a plain H.264 MP4, first 15 seconds,
+    # at most 1080 px tall, so FaceFusion (and the phone that plays the result) can read it.
+    norm = work / "clip_h264.mp4"
+    conv = subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(tgt), "-t", "15",
+                           "-vf", "scale=-2:'min(1080,ih)'", "-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
+                           "-pix_fmt", "yuv420p", "-c:a", "aac", "-movflags", "+faststart", str(norm)],
+                          capture_output=True, text=True, timeout=300)
+    if conv.returncode != 0 or not norm.exists():
+        shutil.rmtree(work, ignore_errors=True)
+        raise HTTPException(400, "That video could not be read: " + conv.stderr[-300:])
+    tgt = norm
     # One face: swap it. Two faces (two people in the clip): the first photo goes on the person on the left,
     # the second on the person on the right, one pass each.
     cur = tgt
