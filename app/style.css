@@ -178,3 +178,7 @@ body.motion .panoStick{display:none}
 .swapPick video{width:100%;aspect-ratio:2/3;object-fit:cover;display:block}
 .swapPick small{font-size:10px;padding:3px 4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;opacity:.8}
 .swapPick.on{border-color:#a88cff;box-shadow:0 0 0 2px #a88cff55}
+.swapItem{position:relative}
+.swapItem video{aspect-ratio:2/3}
+.swapBtns{display:flex;justify-content:space-around;padding:4px}
+.swapBtns a,.swapBtns button{background:none;border:0;color:#d9ccff;font-size:16px;text-decoration:none;padding:2px 6px;cursor:pointer}
