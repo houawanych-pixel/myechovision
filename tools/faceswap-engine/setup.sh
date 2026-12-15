@@ -5,7 +5,7 @@ cd /workspace
 apt-get update -qq && apt-get install -y -qq ffmpeg > /dev/null
 [ -d hov-facefusion ] || git clone --depth 1 https://github.com/houawanych-pixel/hov-facefusion.git
 cd hov-facefusion
-python install.py --onnxruntime cuda --skip-conda
+python install.py --onnxruntime cuda@12 --skip-conda
 pip install -q fastapi uvicorn python-multipart
 curl -sL -o /workspace/server.py https://raw.githubusercontent.com/houawanych-pixel/myechovision/main/tools/faceswap-engine/server.py
 cd /workspace
