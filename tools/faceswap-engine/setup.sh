@@ -2,13 +2,6 @@
 # My Echo Vision face-swap engine on a rented GPU pod (RunPod "Runpod PyTorch" template). Paste in the pod's Web Terminal.
 set -e
 cd /workspace
-apt-get update -qq && apt-get install -y -qq ffmpeg > /dev/null
-[ -d hov-facefusion ] || git clone --depth 1 https://github.com/houawanych-pixel/hov-facefusion.git
-cd hov-facefusion
-python install.py cuda@12 --skip-conda
-pip install -q fastapi uvicorn python-multipart
-curl -sL -o /workspace/server.py https://raw.githubusercontent.com/houawanych-pixel/myechovision/main/tools/faceswap-engine/server.py
-cd /workspace
 # Jupyter terminals don't always get the pod's own settings (SWAP_KEY, RUNPOD_POD_ID, RUNPOD_API_KEY):
 # read them from the pod's first process so the engine has its key and can stop the pod when idle.
 for v in SWAP_KEY RUNPOD_POD_ID RUNPOD_API_KEY; do
@@ -24,6 +17,19 @@ if [ -z "$SWAP_KEY" ]; then
 fi
 [ -z "$SWAP_KEY" ] && { echo "No SWAP_KEY, so the engine was not started."; exit 1; }
 echo "Engine key loaded (${#SWAP_KEY} characters)."
+command -v ffmpeg > /dev/null || (apt-get update -qq && apt-get install -y -qq ffmpeg > /dev/null)
+[ -d hov-facefusion ] || git clone --depth 1 https://github.com/houawanych-pixel/hov-facefusion.git
+cd hov-facefusion
+# The install takes minutes: do it once per pod, then skip it on every later run.
+if [ ! -f /workspace/.ff_installed ] && ! python -c "import onnxruntime, fastapi, uvicorn, multipart" 2>/dev/null; then
+  python install.py cuda@12 --skip-conda
+  pip install -q fastapi uvicorn python-multipart
+  touch /workspace/.ff_installed
+else
+  echo "Already installed, skipping the install."
+fi
+curl -sL -o /workspace/server.py https://raw.githubusercontent.com/houawanych-pixel/myechovision/main/tools/faceswap-engine/server.py
+cd /workspace
 # Stop an engine that is already running (an older version would keep port 7870), then start the new one.
 pkill -f "uvicorn server:app" || true
 sleep 2
