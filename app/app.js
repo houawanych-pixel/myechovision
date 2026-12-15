@@ -491,22 +491,30 @@ function renderCast(){app.innerHTML=`<div class="content">${top('Your cast.','Yo
 // with tools/faceswap-engine/server.py in front of it); this page only sends the two files there and keeps the result.
 // Owner device only for now. Faces: your own, your own characters, or people who said yes.
 const SWAP_ENGINE_KEY='ev-swap-engine';
+// (owner: "can I have thumbnails that have video options, and they just pick the video they want?") every video clip
+// in the cast (expressions, actions, walks, your own) shows as a moving thumbnail to pick instead of uploading one.
+function swapClips(){const out=[],seen=new Set();for(const c of state.cast){if(c.guide)continue;const add=(key,label)=>{const src=mediaURL(key);if(!src||seen.has(src))return;const t=mediaType[key]||(/\.(mp4|webm)(\?|$)/i.test(src)?'video/mp4':'');if(!isVideo(t))return;seen.add(src);out.push({src,name:c.name+' · '+label})};for(const [k,v] of Object.entries(c.clips||{}))add(v,k);for(const x of c.actions||[])add(x.media,x.label)}return out.slice(0,60)}
 function faceSwapForm(){
   if(!isOwner()){modal(`<h2>Video character · face swap</h2><p class="sub">Under construction. Soon you'll be able to put a character's face onto a short video clip and use it as a video character.</p><p class="footerNote">Coming once it's tested.</p>`);return}
   const eng=(()=>{try{return localStorage.getItem(SWAP_ENGINE_KEY)||''}catch{return ''}})();
   const chars=state.cast.filter(c=>c.id!=='you'&&!c.guide);
   modal(`<h2>Video character · face swap</h2><p class="sub">Private: only on your owner device. Put a face onto a short clip, then keep the result as one of a character's clips.</p>
-  <form id="swapForm"><label>Face picture · clear and facing the camera<input name="face" type="file" accept="image/png,image/jpeg,image/webp" required></label>
-  <label>Video · 15 seconds or less<input name="clip" type="file" accept="video/mp4,video/webm" required></label>
+  <form id="swapForm"><h3 style="margin:14px 0 4px">1. Upload a photo</h3><label>The face · clear and facing the camera<input name="face" type="file" accept="image/png,image/jpeg,image/webp" required></label>
+  <h3 style="margin:18px 0 4px">2. Pick a video or upload one</h3><small style="display:block;opacity:.75;margin-bottom:6px">15 seconds or less.</small><div class="swapPicks">${swapClips().map((v,i)=>`<button type="button" class="swapPick" data-pick="${i}" title="${esc(v.name)}"><video src="${esc(v.src)}" muted playsinline loop autoplay preload="metadata"></video><small>${esc(v.name)}</small></button>`).join('')||'<small class="footerNote">No video clips in your cast yet.</small>'}</div>
+  <label>Or upload your own video · 15 seconds or less<input name="clip" type="file" accept="video/mp4,video/webm"></label>
   <label>Swap model<select name="model"><option value="ghost_2_256">GHOST 2 (OK to sell)</option><option value="ghost_1_256">GHOST 1 (OK to sell)</option><option value="hyperswap_1b_256">HyperSwap 1b (testing only)</option><option value="inswapper_128">inswapper (testing only)</option></select></label>
   <label class="vOwn"><input type="checkbox" name="ok" required><span>This face is mine, my own character's, or I have permission to use it.</span></label>
   <label>Swap engine address <small style="display:block;opacity:.75;font-weight:normal">Your PC running FaceFusion (see tools/faceswap-engine). Saved on this device.</small><input name="engine" value="${esc(eng)}" placeholder="https://your-tunnel.example.com"></label>
   <p id="swapStatus" class="footerNote">${eng?'Checking the engine…':'Swap engine offline: no engine address yet.'}</p>
-  <button class="primary wide" id="swapGo">Swap face</button></form><div id="swapOut"></div>`);
-  const st=$('#swapStatus'),f=$('#swapForm');
+  <button class="primary wide" id="swapGo">Swap face</button></form><h3 style="margin:18px 0 4px">3. Your result</h3><div id="swapOut"><small class="footerNote">Your swapped video shows here.</small></div>`);
+  const st=$('#swapStatus'),f=$('#swapForm'),picks=swapClips();let picked=null;
+  document.querySelectorAll('[data-pick]').forEach(b=>b.onclick=()=>{picked=picks[+b.dataset.pick];document.querySelectorAll('.swapPick').forEach(x=>x.classList.toggle('on',x===b));f.clip.value=''});
+  f.clip.onchange=()=>{if(f.clip.files[0]){picked=null;document.querySelectorAll('.swapPick').forEach(x=>x.classList.remove('on'))}};
   const check=async a=>{if(!a){st.textContent='Swap engine offline: no engine address yet.';return false}try{const r=await fetch(a.replace(/\/$/,'')+'/health',{signal:AbortSignal.timeout(4000)});if(!r.ok)throw 0;st.textContent='Swap engine online.';return true}catch{st.textContent='Swap engine offline: start FaceFusion on your PC and its tunnel, then try again.';return false}};
   check(eng);f.engine.onchange=()=>{try{localStorage.setItem(SWAP_ENGINE_KEY,f.engine.value.trim())}catch{}check(f.engine.value.trim())};
-  f.onsubmit=async e=>{e.preventDefault();const a=f.engine.value.trim(),face=f.face.files[0],clip=f.clip.files[0];if(!f.ok.checked)return toast('Tick the permission box first.');
+  f.onsubmit=async e=>{e.preventDefault();const a=f.engine.value.trim(),face=f.face.files[0];let clip=f.clip.files[0];if(!f.ok.checked)return toast('Tick the permission box first.');
+    if(!clip&&picked){try{const bl=await (await fetch(picked.src)).blob();clip=new File([bl],'clip.mp4',{type:bl.type||'video/mp4'})}catch{return toast('That clip could not be loaded.')}}
+    if(!clip)return toast('Pick a video or upload one.');
     try{if(clip.size>20e6)throw Error('Choose a video under 20 MB.');await validateVideo(clip)}catch(err){return toast(err.message)}
     if(!await check(a))return toast('The swap engine is offline.');try{localStorage.setItem(SWAP_ENGINE_KEY,a)}catch{}
     const go=$('#swapGo');go.disabled=true;go.textContent='Swapping… this can take a few minutes';
@@ -763,7 +771,7 @@ let voicePrep=null;
 async function prepareStoryVoice(s,onProgress){const v=s.voice||'';if(!v.startsWith('clone:'))return {skipped:true};const sample=state.samples.find(x=>x.id===v.slice(6));if(!sample)throw Error('That cloned voice was removed. Choose a voice for the character first.');const beats=s.plan.beats,run={stop:false};voicePrep=run;let ready=0;try{for(const b of beats){if(run.stop)break;if(!(await clone.has(b.text,sample.id))){let out=null;for(let tries=0;tries<3&&!out&&!run.stop;tries++)out=await clone.speak(b.text,sample.id,()=>sampleBlob(sample),{quiet:true});if(!out&&!run.stop)throw Error('The voice was busy. Try again in a moment.')}if(!run.stop)onProgress(++ready,beats.length)}}finally{if(voicePrep===run)voicePrep=null}return {ready,total:beats.length,stopped:run.stop}}
 function send(){const input=$('#message'),text=input.value.trim();if(!text)return;const s=currentSession();if(s.brain&&(thinking||brain.isBusy()))return toast('Still thinking about your last message.');s.messages.push({role:'user',text});input.value='';save();drawMessages();if(partyOf(s)){const called=nameCalled(text,partyOf(s).map(id=>{const c=findCast(id);return {...c,calls:c.calls||[c.name,c.name.split(' ')[0]]}}));if(called&&called.id!==s.partner)selectPartner(s,called.id)}if(s.campaign&&campaignTurn(s,text))return;{const act=actionFor(text,findCast(s.partner).actions||[]);if(act)stage?.show(act)}{const l=(findScene(s.scene).links||[]).find(l=>l.words&&new RegExp(l.words,'i').test(text)&&/\b(go|walk|head|take|lead|follow|let'?s|move|show|back)\b/i.test(text));if(l&&stage)travelTo(s,l);if(findScene(s.scene).cockpit&&/\b(warp|jump|lightspeed|hyperspace)\b/i.test(text))warpJump(s);if(findScene(s.scene).cockpit&&/\b(battle|fight|attack|enemy|enemies|shoot)\b/i.test(text)&&!battle)setBattle(s,true)}if(recognition){try{recognition.abort()}catch{}}if(s.brain){awaiting=true;hfSay('she is thinking…');return brainReply(s)}if(s.story&&s.plan?.beats?.length){awaiting=true;clearTimeout(replyTimer);replyTimer=setTimeout(()=>storyNext(s),250);return}if(s.demo){awaiting=true;clearTimeout(replyTimer);replyTimer=setTimeout(()=>{const c=findCast(s.partner),r=demoReply(text,c.name,findScene(s.scene).name,s.messages.length);s.messages.push({role:'assistant',text:r,demo:true});save();if(view==='chat'&&currentSession()?.id===s.id)drawMessages();voiceReply(r,s)},550)}else{toast('Message saved. AI replies are not connected; add dialogue in Storybook.');listenLoop()}}
 // A line under the message box that says what hands-free is doing right now, so nothing happens silently.
-const BUILD='92';
+const BUILD='93';
 function hfSay(t){const e=$('#hfStatus');if(e)e.textContent=handsFree?`Hands-free · ${t}`:document.body.classList.contains('call')?(state.pushToTalk?'Hold the mic and talk':'Tap the mic and just talk'):''}
 // Mic. One tap (hands-free off) dictates one message into the box, as before.
 // Hands-free: words appear in the box as you speak, and the message sends itself once you have been quiet for a moment.
