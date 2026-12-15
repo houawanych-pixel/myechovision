@@ -11,13 +11,15 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 
 FACEFUSION_DIR = Path(os.environ.get("FACEFUSION_DIR", r"D:\hov-facefusion"))
 MODELS = {"ghost_1_256", "ghost_2_256", "ghost_3_256", "hyperswap_1b_256", "inswapper_128"}
 MAX_BYTES = 20_000_000
+SWAP_KEY = os.environ.get("SWAP_KEY", "")          # a pass phrase only the owner's app knows (rented GPUs are public)
+PROVIDERS = os.environ.get("FF_PROVIDERS", "cuda")  # cuda on an NVIDIA card
 
 app = FastAPI()
 app.add_middleware(
@@ -25,6 +27,7 @@ app.add_middleware(
     allow_origins=["https://myechovision.com", "https://www.myechovision.com", "https://houawanych-pixel.github.io"],
     allow_methods=["GET", "POST"],
     allow_headers=["*"],
+    allow_credentials=False,
 )
 
 
@@ -34,7 +37,10 @@ def health():
 
 
 @app.post("/swap")
-async def swap(source: UploadFile = File(...), target: UploadFile = File(...), model: str = Form("ghost_2_256")):
+async def swap(source: UploadFile = File(...), target: UploadFile = File(...), model: str = Form("ghost_2_256"),
+               x_swap_key: str = Header("")):
+    if SWAP_KEY and x_swap_key != SWAP_KEY:
+        raise HTTPException(403, "Wrong engine key.")
     if model not in MODELS:
         raise HTTPException(400, "Unknown model.")
     work = Path(tempfile.mkdtemp(prefix="ev-swap-"))
@@ -50,6 +56,7 @@ async def swap(source: UploadFile = File(...), target: UploadFile = File(...), m
         "python", "facefusion.py", "headless-run",
         "--processors", "face_swapper", "face_enhancer",
         "--face-swapper-model", model,
+        "--execution-providers", PROVIDERS,
         "-s", str(src), "-t", str(tgt), "-o", str(out),
     ]
     run = subprocess.run(cmd, cwd=FACEFUSION_DIR, capture_output=True, text=True, timeout=1800)
