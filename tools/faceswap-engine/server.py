@@ -1,0 +1,58 @@
+"""My Echo Vision face-swap engine (owner's PC).
+
+Runs FaceFusion (houawanych-pixel/hov-facefusion) headless behind two endpoints the app calls:
+  GET  /health          -> {"ok": true}
+  POST /swap            -> form fields: source (face image), target (video, <= 15 s), model
+                           returns the swapped MP4
+Only the My Echo Vision site may call it (CORS). Faces: your own, your own characters, or people who said yes.
+"""
+import os
+import subprocess
+import tempfile
+from pathlib import Path
+
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+
+FACEFUSION_DIR = Path(os.environ.get("FACEFUSION_DIR", r"D:\hov-facefusion"))
+MODELS = {"ghost_1_256", "ghost_2_256", "ghost_3_256", "hyperswap_1b_256", "inswapper_128"}
+MAX_BYTES = 20_000_000
+
+app = FastAPI()
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["https://myechovision.com", "https://www.myechovision.com", "https://houawanych-pixel.github.io"],
+    allow_methods=["GET", "POST"],
+    allow_headers=["*"],
+)
+
+
+@app.get("/health")
+def health():
+    return {"ok": (FACEFUSION_DIR / "facefusion.py").exists()}
+
+
+@app.post("/swap")
+async def swap(source: UploadFile = File(...), target: UploadFile = File(...), model: str = Form("ghost_2_256")):
+    if model not in MODELS:
+        raise HTTPException(400, "Unknown model.")
+    work = Path(tempfile.mkdtemp(prefix="ev-swap-"))
+    src = work / ("face" + Path(source.filename or "face.png").suffix.lower())
+    tgt = work / ("clip" + Path(target.filename or "clip.mp4").suffix.lower())
+    out = work / "out.mp4"
+    for up, dst in ((source, src), (target, tgt)):
+        data = await up.read()
+        if len(data) > MAX_BYTES:
+            raise HTTPException(413, "File too big (20 MB max).")
+        dst.write_bytes(data)
+    cmd = [
+        "python", "facefusion.py", "headless-run",
+        "--processors", "face_swapper", "face_enhancer",
+        "--face-swapper-model", model,
+        "-s", str(src), "-t", str(tgt), "-o", str(out),
+    ]
+    run = subprocess.run(cmd, cwd=FACEFUSION_DIR, capture_output=True, text=True, timeout=1800)
+    if run.returncode != 0 or not out.exists():
+        raise HTTPException(500, "FaceFusion failed: " + (run.stderr or run.stdout)[-400:])
+    return FileResponse(out, media_type="video/mp4", filename="faceswap.mp4")
