@@ -78,6 +78,8 @@ JOBS = {}
 
 
 def _check_key(k):
+    if not SWAP_KEY and os.environ.get("RUNPOD_POD_ID"):
+        raise HTTPException(403, "The engine has no SWAP_KEY. Run the setup command again on the pod.")
     if SWAP_KEY and k != SWAP_KEY:
         raise HTTPException(403, "Wrong engine key.")
 

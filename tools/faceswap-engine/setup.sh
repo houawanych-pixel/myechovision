@@ -9,6 +9,21 @@ python install.py cuda@12 --skip-conda
 pip install -q fastapi uvicorn python-multipart
 curl -sL -o /workspace/server.py https://raw.githubusercontent.com/houawanych-pixel/myechovision/main/tools/faceswap-engine/server.py
 cd /workspace
+# Jupyter terminals don't always get the pod's own settings (SWAP_KEY, RUNPOD_POD_ID, RUNPOD_API_KEY):
+# read them from the pod's first process so the engine has its key and can stop the pod when idle.
+for v in SWAP_KEY RUNPOD_POD_ID RUNPOD_API_KEY; do
+  if [ -z "${!v}" ] && [ -r /proc/1/environ ]; then
+    val=$(tr '\0' '\n' < /proc/1/environ | sed -n "s/^$v=//p" | head -1)
+    [ -n "$val" ] && export "$v=$val"
+  fi
+done
+if [ -z "$SWAP_KEY" ]; then
+  # No key on the pod: ask for it (typing is hidden). Without a key anyone with the link could use your GPU.
+  read -r -s -p "Type your SWAP_KEY pass phrase, then press Enter: " SWAP_KEY < /dev/tty; echo
+  export SWAP_KEY
+fi
+[ -z "$SWAP_KEY" ] && { echo "No SWAP_KEY, so the engine was not started."; exit 1; }
+echo "Engine key loaded (${#SWAP_KEY} characters)."
 # Stop an engine that is already running (an older version would keep port 7870), then start the new one.
 pkill -f "uvicorn server:app" || true
 sleep 2
