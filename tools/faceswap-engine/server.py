@@ -38,28 +38,44 @@ def health():
 
 @app.post("/swap")
 async def swap(source: UploadFile = File(...), target: UploadFile = File(...), model: str = Form("ghost_2_256"),
-               x_swap_key: str = Header("")):
+               source2: UploadFile | None = File(None), x_swap_key: str = Header("")):
     if SWAP_KEY and x_swap_key != SWAP_KEY:
         raise HTTPException(403, "Wrong engine key.")
     if model not in MODELS:
         raise HTTPException(400, "Unknown model.")
     work = Path(tempfile.mkdtemp(prefix="ev-swap-"))
-    src = work / ("face" + Path(source.filename or "face.png").suffix.lower())
     tgt = work / ("clip" + Path(target.filename or "clip.mp4").suffix.lower())
-    out = work / "out.mp4"
-    for up, dst in ((source, src), (target, tgt)):
+    faces = []
+    for n, up in enumerate([source, source2]):
+        if up is None:
+            continue
+        dst = work / (f"face{n}" + Path(up.filename or "face.png").suffix.lower())
         data = await up.read()
         if len(data) > MAX_BYTES:
             raise HTTPException(413, "File too big (20 MB max).")
         dst.write_bytes(data)
-    cmd = [
-        "python", "facefusion.py", "headless-run",
-        "--processors", "face_swapper", "face_enhancer",
-        "--face-swapper-model", model,
-        "--execution-providers", PROVIDERS,
-        "-s", str(src), "-t", str(tgt), "-o", str(out),
-    ]
-    run = subprocess.run(cmd, cwd=FACEFUSION_DIR, capture_output=True, text=True, timeout=1800)
-    if run.returncode != 0 or not out.exists():
-        raise HTTPException(500, "FaceFusion failed: " + (run.stderr or run.stdout)[-400:])
-    return FileResponse(out, media_type="video/mp4", filename="faceswap.mp4")
+        faces.append(dst)
+    data = await target.read()
+    if len(data) > MAX_BYTES:
+        raise HTTPException(413, "File too big (20 MB max).")
+    tgt.write_bytes(data)
+    # One face: swap it. Two faces (two people in the clip): the first photo goes on the person on the left,
+    # the second on the person on the right, one pass each.
+    cur = tgt
+    for n, face in enumerate(faces):
+        out = work / f"out{n}.mp4"
+        cmd = [
+            "python", "facefusion.py", "headless-run",
+            "--processors", "face_swapper", *(["face_enhancer"] if n == len(faces) - 1 else []),
+            "--face-swapper-model", model,
+            "--execution-providers", PROVIDERS,
+            "-s", str(face), "-t", str(cur), "-o", str(out),
+        ]
+        if len(faces) > 1:
+            cmd += ["--face-selector-mode", "reference", "--face-selector-order", "left-right",
+                    "--reference-face-position", str(n)]
+        run = subprocess.run(cmd, cwd=FACEFUSION_DIR, capture_output=True, text=True, timeout=1800)
+        if run.returncode != 0 or not out.exists():
+            raise HTTPException(500, "FaceFusion failed: " + (run.stderr or run.stdout)[-400:])
+        cur = out
+    return FileResponse(cur, media_type="video/mp4", filename="faceswap.mp4")
