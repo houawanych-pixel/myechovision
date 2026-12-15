@@ -2,8 +2,11 @@
 
 Runs FaceFusion (houawanych-pixel/hov-facefusion) headless behind two endpoints the app calls:
   GET  /health          -> {"ok": true}
-  POST /swap            -> form fields: source (face image), target (video, <= 15 s), model
-                           returns the swapped MP4
+  POST /swap            -> form fields: source (face image), target (video), model; returns the swapped MP4
+                           (waits for the result: fine on a home PC, but RunPod's link cuts requests after ~100 s)
+  POST /jobs            -> same fields; returns {"id"} at once and swaps in the background
+  GET  /jobs/{id}       -> {"status": queued|converting|swapping|done|error, "error", "seconds"}
+  GET  /jobs/{id}/video -> the swapped MP4 (then everything for that job is deleted)
 Only the My Echo Vision site may call it (CORS). Faces: your own, your own characters, or people who said yes.
 """
 import os
@@ -12,6 +15,7 @@ import subprocess
 import tempfile
 import threading
 import time
+import uuid
 from pathlib import Path
 
 from fastapi import FastAPI, File, Form, Header, HTTPException, UploadFile
@@ -70,31 +74,43 @@ def stop(x_swap_key: str = Header("")):
     return {"stopping": bool(os.environ.get("RUNPOD_POD_ID"))}
 
 
-@app.post("/swap")
-async def swap(source: UploadFile = File(...), target: UploadFile = File(...), model: str = Form("ghost_2_256"),
-               source2: UploadFile | None = File(None), x_swap_key: str = Header("")):
-    global _last
-    _last = time.time()
-    if SWAP_KEY and x_swap_key != SWAP_KEY:
+JOBS = {}
+
+
+def _check_key(k):
+    if SWAP_KEY and k != SWAP_KEY:
         raise HTTPException(403, "Wrong engine key.")
+
+
+async def _save_inputs(source, source2, target, model):
     if model not in MODELS:
         raise HTTPException(400, "Unknown model.")
     work = Path(tempfile.mkdtemp(prefix="ev-swap-"))
-    tgt = work / ("clip" + Path(target.filename or "clip.mp4").suffix.lower())
     faces = []
     for n, up in enumerate([source, source2]):
         if up is None:
             continue
-        dst = work / (f"face{n}" + Path(up.filename or "face.png").suffix.lower())
         data = await up.read()
         if len(data) > MAX_BYTES:
+            shutil.rmtree(work, ignore_errors=True)
             raise HTTPException(413, "File too big (100 MB max).")
+        dst = work / (f"face{n}" + (Path(up.filename or "face.png").suffix.lower() or ".png"))
         dst.write_bytes(data)
         faces.append(dst)
     data = await target.read()
     if len(data) > MAX_BYTES:
+        shutil.rmtree(work, ignore_errors=True)
         raise HTTPException(413, "File too big (100 MB max).")
+    tgt = work / ("clip" + (Path(target.filename or "clip.mp4").suffix.lower() or ".mp4"))
     tgt.write_bytes(data)
+    return work, tgt, faces
+
+
+def _process(work, tgt, faces, model, job=None):
+    """Convert the clip, then swap. Returns the result path or raises RuntimeError."""
+    global _last
+    if job is not None:
+        job["status"] = "converting"
     # Phones often record HEVC/H.265 or odd formats: turn any clip into a plain H.264 MP4, first 15 seconds,
     # at most 1080 px tall, so FaceFusion (and the phone that plays the result) can read it.
     norm = work / "clip_h264.mp4"
@@ -103,12 +119,12 @@ async def swap(source: UploadFile = File(...), target: UploadFile = File(...), m
                            "-pix_fmt", "yuv420p", "-c:a", "aac", "-movflags", "+faststart", str(norm)],
                           capture_output=True, text=True, timeout=300)
     if conv.returncode != 0 or not norm.exists():
-        shutil.rmtree(work, ignore_errors=True)
-        raise HTTPException(400, "That video could not be read: " + conv.stderr[-300:])
-    tgt = norm
+        raise RuntimeError("That video could not be read: " + conv.stderr[-300:])
+    if job is not None:
+        job["status"] = "swapping"
     # One face: swap it. Two faces (two people in the clip): the first photo goes on the person on the left,
     # the second on the person on the right, one pass each.
-    cur = tgt
+    cur = norm
     for n, face in enumerate(faces):
         out = work / f"out{n}.mp4"
         cmd = [
@@ -122,11 +138,80 @@ async def swap(source: UploadFile = File(...), target: UploadFile = File(...), m
             cmd += ["--face-selector-mode", "reference", "--face-selector-order", "left-right",
                     "--reference-face-position", str(n)]
         run = subprocess.run(cmd, cwd=FACEFUSION_DIR, capture_output=True, text=True, timeout=1800)
+        _last = time.time()
         if run.returncode != 0 or not out.exists():
-            shutil.rmtree(work, ignore_errors=True)
-            raise HTTPException(500, "FaceFusion failed: " + (run.stderr or run.stdout)[-400:])
+            raise RuntimeError("FaceFusion failed: " + (run.stderr or run.stdout)[-400:])
         cur = out
+    return cur
+
+
+def _run_job(jid):
+    job = JOBS[jid]
+    try:
+        job["out"] = _process(job["work"], job["tgt"], job["faces"], job["model"], job)
+        job["status"] = "done"
+    except Exception as e:  # noqa: BLE001
+        job["status"], job["error"] = "error", str(e)[-500:]
+        shutil.rmtree(job["work"], ignore_errors=True)
+    job["ended"] = time.time()
+
+
+def _sweep():
+    """Jobs nobody collected are deleted after an hour."""
+    for jid, j in list(JOBS.items()):
+        if j.get("ended") and time.time() - j["ended"] > 3600:
+            shutil.rmtree(j["work"], ignore_errors=True)
+            JOBS.pop(jid, None)
+
+
+@app.post("/jobs")
+async def new_job(source: UploadFile = File(...), target: UploadFile = File(...), model: str = Form("ghost_2_256"),
+                  source2: UploadFile | None = File(None), x_swap_key: str = Header("")):
+    global _last
+    _check_key(x_swap_key)
     _last = time.time()
+    _sweep()
+    work, tgt, faces = await _save_inputs(source, source2, target, model)
+    jid = uuid.uuid4().hex[:12]
+    JOBS[jid] = {"status": "queued", "work": work, "tgt": tgt, "faces": faces, "model": model, "start": time.time()}
+    threading.Thread(target=_run_job, args=(jid,), daemon=True).start()
+    return {"id": jid}
+
+
+@app.get("/jobs/{jid}")
+def job_status(jid: str, x_swap_key: str = Header("")):
+    global _last
+    _check_key(x_swap_key)
+    j = JOBS.get(jid)
+    if not j:
+        raise HTTPException(404, "That swap is gone (the engine restarted, or it was already collected).")
+    _last = time.time()
+    return {"status": j["status"], "error": j.get("error", ""), "seconds": round(time.time() - j["start"])}
+
+
+@app.get("/jobs/{jid}/video")
+def job_video(jid: str, x_swap_key: str = Header("")):
+    _check_key(x_swap_key)
+    j = JOBS.get(jid)
+    if not j or j["status"] != "done":
+        raise HTTPException(404, "Not ready.")
+    JOBS.pop(jid, None)
     # Nothing is kept on the engine: the photos, the clip and the result are deleted as soon as it's sent back.
-    return FileResponse(cur, media_type="video/mp4", filename="faceswap.mp4",
+    return FileResponse(j["out"], media_type="video/mp4", filename="faceswap.mp4",
+                        background=BackgroundTask(shutil.rmtree, j["work"], ignore_errors=True))
+
+
+@app.post("/swap")
+async def swap(source: UploadFile = File(...), target: UploadFile = File(...), model: str = Form("ghost_2_256"),
+               source2: UploadFile | None = File(None), x_swap_key: str = Header("")):
+    global _last
+    _check_key(x_swap_key)
+    _last = time.time()
+    work, tgt, faces = await _save_inputs(source, source2, target, model)
+    try:
+        out = _process(work, tgt, faces, model)
+    except RuntimeError as e:
+        shutil.rmtree(work, ignore_errors=True)
+        raise HTTPException(500, str(e))
+    return FileResponse(out, media_type="video/mp4", filename="faceswap.mp4",
                         background=BackgroundTask(shutil.rmtree, work, ignore_errors=True))
