@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
+<title>Owner key code</title>
+<style>body{background:#0e1020;color:#e8eaf6;font:18px system-ui,sans-serif;padding:24px;max-width:560px;margin:auto}input,button{font:inherit;width:100%;box-sizing:border-box;padding:14px;border-radius:12px;border:1px solid #445;background:#181b30;color:#fff;margin:8px 0}button{background:#3b6cff;border:0;font-weight:600}#out{word-break:break-all;background:#181b30;padding:14px;border-radius:12px;font-family:monospace;font-size:15px;display:none}p.s{color:#9aa0c0;font-size:15px}</style></head>
+<body>
+<h2>Make your owner key code</h2>
+<p class="s">Type a NEW owner key (12+ characters, letters and numbers). It never leaves this phone. Below you get a code made from it. Send Claude only the code, never the key.</p>
+<input id="k" type="password" autocomplete="off" placeholder="Your new owner key">
+<input id="k2" type="password" autocomplete="off" placeholder="Type it again">
+<button id="go">Make the code</button>
+<p id="msg" class="s"></p>
+<div id="out"></div>
+<button id="copy" style="display:none">Copy the code</button>
+<script>
+const $=s=>document.querySelector(s);
+$('#go').onclick=async()=>{const a=$('#k').value,b=$('#k2').value;$('#out').style.display='none';$('#copy').style.display='none';
+ if(a.length<12){$('#msg').textContent='Make it at least 12 characters.';return}
+ if(a!==b){$('#msg').textContent='The two don\'t match.';return}
+ const h=[...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(a)))].map(x=>x.toString(16).padStart(2,'0')).join('');
+ $('#out').textContent=h;$('#out').style.display='block';$('#copy').style.display='block';$('#msg').textContent='Send Claude this code. Keep the key itself to yourself.'};
+$('#copy').onclick=()=>navigator.clipboard.writeText($('#out').textContent).then(()=>$('#msg').textContent='Copied. Paste it to Claude.');
+</script></body></html>
