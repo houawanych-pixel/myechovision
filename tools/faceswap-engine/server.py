@@ -9,6 +9,8 @@ Only the My Echo Vision site may call it (CORS). Faces: your own, your own chara
 import os
 import subprocess
 import tempfile
+import threading
+import time
 from pathlib import Path
 
 from fastapi import FastAPI, File, Form, Header, HTTPException, UploadFile
@@ -20,6 +22,27 @@ MODELS = {"ghost_1_256", "ghost_2_256", "ghost_3_256", "hyperswap_1b_256", "insw
 MAX_BYTES = 20_000_000
 SWAP_KEY = os.environ.get("SWAP_KEY", "")          # a pass phrase only the owner's app knows (rented GPUs are public)
 PROVIDERS = os.environ.get("FF_PROVIDERS", "cuda")  # cuda on an NVIDIA card
+
+IDLE_MIN = float(os.environ.get("IDLE_MIN", "20"))  # on a rented RunPod GPU: stop the pod after this long unused
+_last = time.time()
+
+
+def _stop_pod():
+    """Stop this RunPod pod (it stops charging for the GPU). Only on RunPod; does nothing on a home PC."""
+    pod = os.environ.get("RUNPOD_POD_ID")
+    if pod:
+        subprocess.run(["runpodctl", "stop", "pod", pod], capture_output=True, timeout=60)
+    return bool(pod)
+
+
+def _watchdog():
+    while True:
+        time.sleep(60)
+        if os.environ.get("RUNPOD_POD_ID") and time.time() - _last > IDLE_MIN * 60:
+            _stop_pod()
+
+
+threading.Thread(target=_watchdog, daemon=True).start()
 
 app = FastAPI()
 app.add_middleware(
@@ -34,6 +57,15 @@ app.add_middleware(
 @app.get("/health")
 def health():
     return {"ok": (FACEFUSION_DIR / "facefusion.py").exists()}
+
+
+@app.post("/stop")
+def stop(x_swap_key: str = Header("")):
+    """The app's Stop button: shuts off the rented GPU so it stops charging."""
+    if SWAP_KEY and x_swap_key != SWAP_KEY:
+        raise HTTPException(403, "Wrong engine key.")
+    threading.Timer(2.0, _stop_pod).start()
+    return {"stopping": bool(os.environ.get("RUNPOD_POD_ID"))}
 
 
 @app.post("/swap")
@@ -78,4 +110,5 @@ async def swap(source: UploadFile = File(...), target: UploadFile = File(...), m
         if run.returncode != 0 or not out.exists():
             raise HTTPException(500, "FaceFusion failed: " + (run.stderr or run.stdout)[-400:])
         cur = out
+    _last = time.time()
     return FileResponse(cur, media_type="video/mp4", filename="faceswap.mp4")

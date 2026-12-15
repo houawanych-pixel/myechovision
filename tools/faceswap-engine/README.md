@@ -25,4 +25,6 @@ Models: GHOST (ghost_1/2/3_256) are Apache-2.0, OK for things you sell. HyperSwa
 3. When it's running: Connect → Web Terminal, paste setup.sh (in this folder) and wait.
 4. Connect → HTTP Service 7870 gives the address (https://<pod-id>-7870.proxy.runpod.net).
    Put it and your SWAP_KEY in the app's face swap page.
-5. STOP the pod when you're done swapping, or it keeps charging.
+5. STOP the pod when you're done: tap "Stop the GPU" on the face swap page (or Stop in RunPod).
+   It also stops itself after 20 minutes unused (IDLE_MIN). A stopped pod only costs a little for its disk;
+   press Start in RunPod and paste setup.sh again to use it next time.
