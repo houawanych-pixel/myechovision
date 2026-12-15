@@ -7,6 +7,7 @@ Runs FaceFusion (houawanych-pixel/hov-facefusion) headless behind two endpoints 
 Only the My Echo Vision site may call it (CORS). Faces: your own, your own characters, or people who said yes.
 """
 import os
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -16,6 +17,7 @@ from pathlib import Path
 from fastapi import FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
+from starlette.background import BackgroundTask
 
 FACEFUSION_DIR = Path(os.environ.get("FACEFUSION_DIR", r"D:\hov-facefusion"))
 MODELS = {"ghost_1_256", "ghost_2_256", "ghost_3_256", "hyperswap_1b_256", "inswapper_128"}
@@ -108,7 +110,10 @@ async def swap(source: UploadFile = File(...), target: UploadFile = File(...), m
                     "--reference-face-position", str(n)]
         run = subprocess.run(cmd, cwd=FACEFUSION_DIR, capture_output=True, text=True, timeout=1800)
         if run.returncode != 0 or not out.exists():
+            shutil.rmtree(work, ignore_errors=True)
             raise HTTPException(500, "FaceFusion failed: " + (run.stderr or run.stdout)[-400:])
         cur = out
     _last = time.time()
-    return FileResponse(cur, media_type="video/mp4", filename="faceswap.mp4")
+    # Nothing is kept on the engine: the photos, the clip and the result are deleted as soon as it's sent back.
+    return FileResponse(cur, media_type="video/mp4", filename="faceswap.mp4",
+                        background=BackgroundTask(shutil.rmtree, work, ignore_errors=True))
