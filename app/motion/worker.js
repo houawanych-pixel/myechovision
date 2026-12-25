@@ -4,7 +4,7 @@ const base = new URL('../vendor/pyodide/', import.meta.url).href;
 const ready = (async () => {
   const py = await loadPyodide({ indexURL: base });
   const get = async u => { const r = await fetch(u); if (!r.ok) throw Error('Could not load ' + u); return r.arrayBuffer() };
-  const [np, eng] = await Promise.all([get(base + 'numpy-2.6.0rc1-cp314-cp314-pyemscripten_2026_0_wasm32.whl'), get(new URL('engine.zip?v=1', import.meta.url))]);
+  const [np, eng] = await Promise.all([get(base + 'numpy-2.6.0rc1-cp314-cp314-pyemscripten_2026_0_wasm32.whl'), get(new URL('engine.zip?v=2', import.meta.url))]);
   const site = py.runPython('import site;site.getsitepackages()[0]');
   py.unpackArchive(np, 'wheel', { extractDir: site }); py.unpackArchive(eng, 'zip', { extractDir: site });
   py.runPython('import importlib;importlib.invalidate_caches();import engine');
