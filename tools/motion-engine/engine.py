@@ -1,0 +1,173 @@
+"""Hova clip2motion engine for the browser. The page does the tracking; this turns it into clean motion.
+Source: github.com/houawanych-pixel/hova-clip2motion. Solver: Mocapy (MIT)."""
+import json
+import numpy as np
+import legs
+from refine import refine
+import choose
+from mocapy.detect.mediapipe_detect import Detector
+import mocapy.solve.head as head
+from mocapy.pipeline import landmarks_to_bvh
+
+def level(fr):
+    """Undo a constant forward/back lean caused by the camera angle."""
+    v=np.array([(f[0][11]+f[0][12]-f[0][27]-f[0][28])/2 for f in fr if f])
+    t=np.clip(np.median(np.arctan2(v[:,2],-v[:,1])),-.45,.45);c,s=np.cos(t),np.sin(t)
+    R=np.array([[1,0,0],[0,c,-s],[0,s,c]])
+    return R.T if abs((R@[0,-c,s])[2])>1e-6 else R
+
+head._PITCH-=.4   # the face points sit about 23 degrees low when read from the 3D landmarks; measured on known heads
+
+def legs_hidden(F):
+    """Were the legs outside the picture (or hidden) for most of the clip?"""
+    v=[f[1][27:29,1].min()>.97 or f[3][25:29].max()<.35 for f in F if f];return np.mean(v)>.6
+
+def stand(F,W,H,fps):
+    """Legs we never saw: stand on both feet instead of guessing. Upper body and hips stay as tracked."""
+    T=[t for t,f in enumerate(F) if f];mid=lambda q:(q[11]+q[12]-q[23]-q[24])/2
+    k=np.median([np.linalg.norm(mid(F[t][0])) for t in T])/.5;px=np.median([np.linalg.norm(mid(F[t][1])[:2]*[W,H]) for t in T])/(.5*k)
+    ac=np.array([F[t][0][23]-F[t][0][24] for t in T]);ac[:,1]=0;ac=legs.smooth(ac,int(fps*1.5));ac/=np.linalg.norm(ac,axis=1,keepdims=True)+1e-9
+    base={h:np.median([F[t][1][h] for t in T],0) for h in(23,24)};fc=np.median(ac,0);fc=np.array([fc[2],0,-fc[0]])
+    for t,a in zip(T,ac):
+        w,r=F[t][0],F[t][1];fw=np.array([a[2],0,-a[0]])
+        for h,kn,an,he,to in((23,25,27,29,31),(24,26,28,30,32)):
+            for i,y,z in((kn,.41,.015),(an,.82,0),(he,.87,-.05),(to,.88,.14)):
+                w[i]=w[h]+k*(np.array([0,y,0])+fw*z);d=k*(np.array([0,y,0])+fc*z)*px;r[i]=base[h]+[d[0]/W,d[1]/H,d[2]/W]
+
+def tidy(F,W,H,fps,done=False):
+    """Clean the tracked joints over the whole clip at once (looks ahead as well as back) and match them to the picture."""
+    ok=np.array([f is not None for f in F]);t=np.arange(len(F));T=t[ok]
+    g=lambda k,n:np.stack([np.stack([np.interp(t,T,[F[i][k][j][c] for i in T]) for c in range(n)],1) for j in range(33)],1)
+    v=np.stack([np.interp(t,T,[F[i][3][j] for i in T]) for j in range(33)],1)
+    wo,px=refine(g(0,3),g(1,3)[...,:2]*[W,H],v,fps,**(dict(win=0,tol=0) if done else {}))
+    for i in T:F[i][0][:]=wo[i];F[i][1][:,:2]=px[i]/[W,H]
+    return wo
+
+def rot(ax,d):
+    d=np.radians(d);c,s=np.cos(d),np.sin(d)
+    return np.array({'X':[[1,0,0],[0,c,-s],[0,s,c]],'Y':[[c,0,s],[0,1,0],[-s,0,c]],'Z':[[c,-s,0],[s,c,0],[0,0,1]]}[ax])
+
+def finish(txt,fps,track,size,full=False,aim=None,head=None):
+    """Clean up the legs and feet; also return joint positions for the viewer."""
+    L=txt.splitlines();m=next(i for i,l in enumerate(L) if l.startswith('MOTION'));J=[];st=[]
+    for l in L[:m]:
+        t=l.split()
+        if not t:continue
+        if t[0] in('ROOT','JOINT','End'):J.append([t[1],st[-1] if st else -1,None,[]]);cur=len(J)-1
+        elif t[0]=='{':st.append(cur)
+        elif t[0]=='}':st.pop()
+        elif t[0]=='OFFSET':J[st[-1]][2]=np.array(t[1:],float)
+        elif t[0]=='CHANNELS':J[st[-1]][3]=t[2:]
+    M=np.array([l.split() for l in L[m+3:] if l.strip()],float)
+    M,P,info=legs.clean(J,M,fps,track,size,aim,head)
+    L[m+2]=f'Frame Time: {1/fps:.8f}'
+    out='\n'.join(L[:m+3]+[' '.join(f'{v:.5f}' for v in r) for r in M])+'\n'
+    view=dict(names=[j[0] for j in J],parents=[j[1] for j in J],height=float(np.ptp(P[0,:,1])),frames=np.round(P[1:],2).tolist())
+    return (out,view,info) if full else (out,view)
+
+def quat(R):
+    """Rotation matrices to x,y,z,w."""
+    m=R.reshape(-1,3,3);t=np.stack([m[:,0,0]-m[:,1,1]-m[:,2,2],m[:,1,1]-m[:,0,0]-m[:,2,2],m[:,2,2]-m[:,0,0]-m[:,1,1],m[:,0,0]+m[:,1,1]+m[:,2,2]],1)
+    i=t.argmax(1);q=np.zeros((len(m),4))
+    for n in range(4):
+        k=i==n
+        if not k.any():continue
+        a=m[k];s=np.sqrt(np.maximum(1+t[k,n],1e-9))/2;d=4*s
+        q[k]=np.stack({0:[s,(a[:,0,1]+a[:,1,0])/d,(a[:,0,2]+a[:,2,0])/d,(a[:,2,1]-a[:,1,2])/d],1:[(a[:,0,1]+a[:,1,0])/d,s,(a[:,1,2]+a[:,2,1])/d,(a[:,0,2]-a[:,2,0])/d],
+            2:[(a[:,0,2]+a[:,2,0])/d,(a[:,1,2]+a[:,2,1])/d,s,(a[:,1,0]-a[:,0,1])/d],3:[(a[:,2,1]-a[:,1,2])/d,(a[:,0,2]-a[:,2,0])/d,(a[:,1,0]-a[:,0,1])/d,s]}[n],1)
+    return q.reshape(R.shape[:-2]+(4,))
+
+KIDS={11:(13,),12:(14,),13:(15,),14:(16,),23:(25,),24:(26,),25:(27,),26:(28,),15:(17,19,21),16:(18,20,22),27:(29,31),28:(30,32)}
+PAR={13:11,14:12,15:13,16:14,25:23,26:24,27:25,28:26}
+ENDS={'legs':(25,26,27,28,29,30,31,32),'arms':(13,14,15,16,17,18,19,20,21,22),'body':tuple(range(1,33))}
+def by_hand(fix,px,wo,cf,m,fps):
+    """What the user corrected, laid over the tracked points. Swaps first, then joints that were dragged. Nothing is written back to the raw tracking."""
+    px,wo,cf=px.copy(),wo.copy(),cf.copy();T=len(px)
+    for q in fix.get('swaps') or []:
+        a,b=max(0,int(q['from'])),min(T,int(q['to'])+1);ix=[choose.SW[j] if j in ENDS[q['part']] else j for j in range(33)]
+        for A in(px,wo,cf):A[a:b]=A[a:b][:,ix]
+        if q['part']!='body':   # keep each limb hanging from its own hip or shoulder
+            for l,r in(((23,24),) if q['part']=='legs' else ((11,12),)):
+                for side,o in((l,r),(r,l)):
+                    for j in ENDS[q['part']]:
+                        if j%2==side%2:px[a:b,j]+=(px[a:b,side]-px[a:b,o])*.5;wo[a:b,j]+=(wo[a:b,side]-wo[a:b,o])*.5
+    return pull(fix,px,wo,cf,m,max(2,int(fps*.2)))
+def pull(fix,px,wo,cf,m,reach):
+    """Move dragged joints to where the user put them; frames close by follow, less and less. Bones keep their length: what the picture shortens goes into depth."""
+    T=len(px);pins={}
+    for q in fix.get('pins') or []:
+        if 0<=int(q['f'])<T:pins.setdefault(int(q['j']),{})[int(q['f'])]=np.array(q['at'],float)
+    for j in(11,12,23,24,13,14,25,26,15,16,27,28,0):
+        P=pins.get(j)
+        if not P:continue
+        F=sorted(P);D=np.array([P[f]-px[f,j] for f in F]);t=np.arange(T);d=np.stack([np.interp(t,F,D[:,c]) for c in(0,1)],1)
+        far=np.array([min(abs(i-f) for f in F) for i in range(T)]);inside=np.array([any(a<=i<=b and b-a<=reach*4 for a,b in zip(F,F[1:])) for i in range(T)])
+        w=np.where(inside,1,np.clip(1-far/(reach+1),0,1));w=w*w*(3-2*w);d*=w[:,None];q=PAR.get(j)
+        L=np.linalg.norm(wo[:,j]-wo[:,q],axis=1) if q is not None else None;old=wo[:,j].copy();wo[:,j,:2]+=d*m;px[:,j]+=d
+        if q is not None:
+            v=wo[:,j]-wo[:,q];flat=np.linalg.norm(v[:,:2],axis=1);z=np.sqrt(np.maximum(L*L-flat**2,0))*np.where(v[:,2]<0,-1,1);k=np.minimum(1,L*1.02/(flat+1e-9));wo[:,j,:2]=wo[:,q,:2]+v[:,:2]*np.where(w>0,k,1)[:,None];wo[:,j,2]=np.where(w>0,wo[:,q,2]+z,wo[:,j,2])
+        sh=wo[:,j]-old
+        def carry(a):
+            for c in KIDS.get(a,()):
+                px[:,c]+=d;wo[:,c]+=sh;carry(c)
+        if j not in(13,14,25,26):carry(j)   # elbows and knees bend where they are put; hands and feet stay
+        cf[:,j]=np.maximum(cf[:,j],w)
+    return px,wo,cf
+def many(d,W,H,fps):
+    """Several looks per frame: pick the path, steady it, and keep the untouched version for comparison."""
+    A=lambda c:dict(px=np.array(c['px'],float)[:,:2],world=np.array(c['world'],float),vis=np.array(c['px'],float)[:,2]);L=[[A(c) for c in f] for f in d['looks']]
+    if sum(bool(f) for f in L)<4:return None
+    px,wo,cf,miss,size=choose.path(L,W,H);raw0=px;fix=d.get('fix') or {}
+    mm=np.median(np.linalg.norm((wo[:,11]+wo[:,12]-wo[:,23]-wo[:,24])/2,axis=1))/(size/3.4)
+    if fix:px,wo,cf=by_hand(fix,px,wo,cf,mm,fps)
+    nx,nw,state=choose.steady(px,wo,cf,size,W,H,fps)
+    if fix.get('pins'):   # smoothing must not water down what was set by hand
+        nx,nw,_=pull(fix,nx,nw,cf,mm,max(2,int(fps*.1)))
+        for q in fix['pins']:
+            if 0<=int(q['f'])<len(state):state[int(q['f']),int(q['j'])]=0
+    k=np.median(np.linalg.norm((nw[:,11]+nw[:,12]-nw[:,23]-nw[:,24])/2,axis=1));m=size/3.4/max(k,.2);F=[]
+    prep=Detector.for_processing()
+    for i in range(len(L)):
+        raw=np.concatenate([nx[i]/[W,H],nw[i][:,2:]*m/W],1);best=d['hands'][i] if d.get('hands') else {}
+        F.append((nw[i].copy(),raw,{n:prep._prep_hand(np.array(best[n],float)/[W,H,W],n,round(i*1000/fps)).tolist() for n in('Left','Right') if best.get(n)},np.where(state[i]==0,np.maximum(cf[i],.5),cf[i]*.5)))
+    return F,dict(world=wo,state=state,raw=raw0,px=nx,miss=miss,conf=cf)
+
+def lying(F,conf,fps):
+    """Someone lying down has the floor right under the body: hidden arms and legs cannot hang below it."""
+    w=np.array([f[0] for f in F]);v=(w[:,11]+w[:,12]-w[:,23]-w[:,24])/2;a=np.degrees(np.arccos(np.clip(-v[:,1]/(np.linalg.norm(v,axis=1)+1e-9),-1,1)))
+    k=legs.smooth(np.clip((a-52)/16,0,1),max(3,int(fps*.2)));low=np.maximum(w[:,[11,12],1].mean(1),w[:,[23,24],1].mean(1))+.09
+    for i,f in enumerate(F):
+        if k[i]<.01:continue
+        for j in range(13,33):
+            u=k[i]*np.clip((.6-conf[i,j])/.35,0,1);f[0][j,1]-=u*max(0,f[0][j,1]-low[i]) if j not in(23,24) else 0
+def solve(text):
+    """text: {w,h,fps,slow,frames:[null|{box:[x0,y0,cw,ch],pose:[[x,y,z,vis]*33],world:[[x,y,z]*33],Left?,Right?}]}"""
+    d=json.loads(text);W,H=d['w'],d['h'];fps=d['fps']*d['slow'];prep=Detector.for_processing();F=[]
+    M=None
+    if 'looks' in d:
+        M=many(d,W,H,fps)
+        if M is None:return json.dumps(dict(tracked=0,total=len(d['looks'])))
+        F,M=M;lying(F,M['conf'],fps)
+    for i,f in enumerate(d.get('frames') or []):
+        if f is None:F.append(None);continue
+        x0,y0,cw,ch=f['box'];ts=round(i*1000/fps);raw=np.array(f['pose'],float);vis=raw[:,3].copy();raw=raw[:,:3]
+        def place(q):
+            q[:,0]=(q[:,0]*cw+x0)/W;q[:,1]=(q[:,1]*ch+y0)/H;q[:,2]*=cw/W;return q
+        raw=place(raw);wo=np.array(f['world'],float)
+        F.append((wo,raw,{n:place(prep._prep_hand(np.array(f[n],float),n,ts)).tolist() for n in('Left','Right') if f.get(n)},vis))
+    got=sum(f is not None for f in F) if M is None else int((~M['miss']).sum())
+    if got<4:return json.dumps(dict(tracked=got,total=len(F)))
+    no_legs=bool(legs_hidden(F))
+    aim=tidy(F,W,H,fps,M is not None)
+    if no_legs:
+        stand(F,W,H,fps);t_=[i for i,f in enumerate(F) if f];aim=np.stack([np.stack([np.interp(np.arange(len(F)),t_,[F[i][0][j,c] for i in t_]) for c in range(3)],1) for j in range(33)],1)
+    R=level(F);hd=None
+    if M is not None:hd=[(v@R.T)*[1,-1,-1] for v in choose.face(M['world'],M['conf'],fps)]
+    aim=(aim@R.T)*[1,-1,-1];fr=[None if f is None else [dict(zip('xyz',q)) for q in f[0]@R.T] for f in F];px=[None if f is None else [[q[0]*W,q[1]*H,q[2]*W] for q in f[1]] for f in F]
+    for f,p in zip(F,px):
+        if f is not None:   # head direction: nose and eye corners from the 3D points, steadier side-on than picture depth
+            for i in(0,3,6):p[i]=(f[0][i]*400).tolist()
+    bvh,view,info=finish(landmarks_to_bvh(fr,px,(W,H),None,frames_hands=[(f[2] or None) if f else None for f in F],mirror=True,stabilize_feet=True,grounding=True),fps,F,(W,H),True,aim,hd)
+    keep=[i for i,n in enumerate(view['names']) if n!='Site'];q=quat(info['G'][:,keep])
+    extra={} if M is None else dict(state=M['state'].tolist(),px=np.round(M['px'],1).tolist(),rawpx=np.round(M['raw'],1).tolist(),conf=np.round(M['conf'],2).tolist())
+    return json.dumps(dict(**extra,tracked=got,total=len(F),fps=fps,no_legs=no_legs,bvh=bvh,names=view['names'],parents=view['parents'],height=view['height'],rest=np.round(info['rest'],4).tolist(),pos=view['frames'],qn=[view['names'][i] for i in keep],q=np.round(q[1:],5).tolist()))
