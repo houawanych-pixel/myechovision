@@ -17,4 +17,6 @@ section 5 him: wireframe jump 5.1 -> 0.7, back-and-forth 15.4% -> 0.6%, lost 5% 
 
 Known-answer fights, average limb error in degrees: 17.7 -> 17.2 and 18.8 -> 18.1. Tested with one, two and four people (four: stitched clip, no overlap between the pairs).
 
+Shared room, 28 Dec (published version that morning -> now), same Muay Thai clip, five sections: frames where bodies overlap by more than 3 cm 65, 56, 55, 19, 30% -> 9, 4, 3, 3, 4%; average distance between the striking hand or foot and the body at the detected hits 25, 4, 22, 16, 17 cm -> 1, 5, 2, 3, 3 cm (hits are found by our own detector). Known-answer fights: spacing error 1.07 -> 0.19 m and 1.08 -> 0.11 m side-on; from an angle about 0.37 m in depth. After two people in the same uniform walk past each other they get swapped (both angled tests).
+
 AI vision check, 28 Dec: the site's only model that sees (qwen3.8-27b on Groq) judged 3 of 8 test skeletons correctly and hits its limit after about two pictures a minute, so it is not used.

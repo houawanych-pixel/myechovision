@@ -4,7 +4,7 @@ import json
 import numpy as np
 import legs
 from refine import refine
-import choose
+import choose,rigid,space
 from mocapy.detect.mediapipe_detect import Detector
 import mocapy.solve.head as head
 from mocapy.pipeline import landmarks_to_bvh
@@ -47,7 +47,7 @@ def rot(ax,d):
     d=np.radians(d);c,s=np.cos(d),np.sin(d)
     return np.array({'X':[[1,0,0],[0,c,-s],[0,s,c]],'Y':[[c,0,s],[0,1,0],[-s,0,c]],'Z':[[c,-s,0],[s,c,0],[0,0,1]]}[ax])
 
-def finish(txt,fps,track,size,full=False,aim=None,head=None):
+def finish(txt,fps,track,size,full=False,aim=None,head=None,room=None,metres=1.7):
     """Clean up the legs and feet; also return joint positions for the viewer."""
     L=txt.splitlines();m=next(i for i,l in enumerate(L) if l.startswith('MOTION'));J=[];st=[]
     for l in L[:m]:
@@ -59,7 +59,10 @@ def finish(txt,fps,track,size,full=False,aim=None,head=None):
         elif t[0]=='OFFSET':J[st[-1]][2]=np.array(t[1:],float)
         elif t[0]=='CHANNELS':J[st[-1]][3]=t[2:]
     M=np.array([l.split() for l in L[m+3:] if l.strip()],float)
-    M,P,info=legs.clean(J,M,fps,track,size,aim,head)
+    ht_=None
+    if room is not None:   # metres to this skeleton's own units
+        b_=space.Body(J,M[:1].copy(),1.);q_=lambda n:b_.P[0,b_.ix[n]];l_=lambda a,b:np.linalg.norm(q_(a)-q_(b));tr=np.linalg.norm((q_('leftUpperArm')+q_('rightUpperArm')-q_('leftUpperLeg')-q_('rightUpperLeg'))/2);ht_=(l_('leftUpperLeg','leftLowerLeg')+l_('leftLowerLeg','leftFoot')+tr)/(1.24*metres/1.7);room=room*ht_
+    M,P,info=legs.clean(J,M,fps,track,size,aim,head,room);info.update(J=J,M=M,unit=1/ht_ if ht_ else metres/np.ptp(P[0,:,1]))
     L[m+2]=f'Frame Time: {1/fps:.8f}'
     out='\n'.join(L[:m+3]+[' '.join(f'{v:.5f}' for v in r) for r in M])+'\n'
     view=dict(names=[j[0] for j in J],parents=[j[1] for j in J],height=float(np.ptp(P[0,:,1])),frames=np.round(P[1:],2).tolist())
@@ -120,7 +123,9 @@ def many(d,W,H,fps):
     px,wo,cf,miss,size=choose.path(L,W,H);raw0=px;fix=d.get('fix') or {}
     mm=np.median(np.linalg.norm((wo[:,11]+wo[:,12]-wo[:,23]-wo[:,24])/2,axis=1))/(size/3.4)
     if fix:px,wo,cf=by_hand(fix,px,wo,cf,mm,fps)
-    nx,nw,state=choose.steady(px,wo,cf,size,W,H,fps)
+    nx,nw,state=choose.steady(px,wo,cf,size,W,H,fps);keep=np.zeros((len(px),33),bool)
+    for q in fix.get('pins') or []:keep[max(0,int(q['f'])-1):int(q['f'])+2,int(q['j'])]=True
+    nx,nw,state,_=rigid.connect(nx,nw,cf,size,W,H,fps,px,keep)
     if fix.get('pins'):   # smoothing must not water down what was set by hand
         nx,nw,_=pull(fix,nx,nw,cf,mm,max(2,int(fps*.1)))
         for q in fix['pins']:
@@ -129,8 +134,8 @@ def many(d,W,H,fps):
     prep=Detector.for_processing()
     for i in range(len(L)):
         raw=np.concatenate([nx[i]/[W,H],nw[i][:,2:]*m/W],1);best=d['hands'][i] if d.get('hands') else {}
-        F.append((nw[i].copy(),raw,{n:prep._prep_hand(np.array(best[n],float)/[W,H,W],n,round(i*1000/fps)).tolist() for n in('Left','Right') if best.get(n)},np.where(state[i]==0,np.maximum(cf[i],.5),cf[i]*.5)))
-    return F,dict(world=wo,state=state,raw=raw0,px=nx,miss=miss,conf=cf)
+        F.append((nw[i].copy(),raw,{n:prep._prep_hand(np.array(best[n],float)/[W,H,W],n,round(i*1000/fps)).tolist() for n in('Left','Right') if best.get(n)},np.where(state[i]==0,np.maximum(cf[i],.5),np.minimum(cf[i]*.5,.25))))
+    return F,dict(size=size,steady=nw,world=wo,state=state,raw=raw0,px=nx,miss=miss,conf=cf)
 
 def lying(F,conf,fps):
     """Someone lying down has the floor right under the body: hidden arms and legs cannot hang below it."""
@@ -140,14 +145,18 @@ def lying(F,conf,fps):
         if k[i]<.01:continue
         for j in range(13,33):
             u=k[i]*np.clip((.6-conf[i,j])/.35,0,1);f[0][j,1]-=u*max(0,f[0][j,1]-low[i]) if j not in(23,24) else 0
+def write(L,m,M,fps):
+    return "\n".join(L[:m+2]+[f"Frame Time: {1/fps:.8f}"]+[" ".join(f"{v:.5f}" for v in r) for r in M])+"\n"
 def solve(text):
+    d=json.loads(text);return json.dumps(together(d) if "people" in d else one(d))
+def one(d,got_=None,room=None,metres=1.7,raw_=False):
     """text: {w,h,fps,slow,frames:[null|{box:[x0,y0,cw,ch],pose:[[x,y,z,vis]*33],world:[[x,y,z]*33],Left?,Right?}]}"""
-    d=json.loads(text);W,H=d['w'],d['h'];fps=d['fps']*d['slow'];prep=Detector.for_processing();F=[]
+    W,H=d['w'],d['h'];fps=d['fps']*d['slow'];prep=Detector.for_processing();F=[]
     M=None
     if 'looks' in d:
-        M=many(d,W,H,fps)
-        if M is None:return json.dumps(dict(tracked=0,total=len(d['looks'])))
-        F,M=M;lying(F,M['conf'],fps)
+        M=got_ or many(d,W,H,fps)
+        if M is None:return dict(tracked=0,total=len(d['looks']))
+        F,M=M;lying(F,np.where(M['state']==0,np.maximum(M['conf'],.6),np.minimum(M['conf'],.25)),fps)
     for i,f in enumerate(d.get('frames') or []):
         if f is None:F.append(None);continue
         x0,y0,cw,ch=f['box'];ts=round(i*1000/fps);raw=np.array(f['pose'],float);vis=raw[:,3].copy();raw=raw[:,:3]
@@ -156,18 +165,44 @@ def solve(text):
         raw=place(raw);wo=np.array(f['world'],float)
         F.append((wo,raw,{n:place(prep._prep_hand(np.array(f[n],float),n,ts)).tolist() for n in('Left','Right') if f.get(n)},vis))
     got=sum(f is not None for f in F) if M is None else int((~M['miss']).sum())
-    if got<4:return json.dumps(dict(tracked=got,total=len(F)))
+    if got<4:return dict(tracked=got,total=len(F))
     no_legs=bool(legs_hidden(F))
     aim=tidy(F,W,H,fps,M is not None)
     if no_legs:
         stand(F,W,H,fps);t_=[i for i,f in enumerate(F) if f];aim=np.stack([np.stack([np.interp(np.arange(len(F)),t_,[F[i][0][j,c] for i in t_]) for c in range(3)],1) for j in range(33)],1)
     R=level(F);hd=None
-    if M is not None:hd=[(v@R.T)*[1,-1,-1] for v in choose.face(M['world'],M['conf'],fps)]
+    if M is not None:
+        w=M['world'];rx=choose.u(w[:,7]-w[:,8]);rf=choose.u(w[:,0]-(w[:,7]+w[:,8])/2);x,z=choose.face(w,M['conf'],fps);x,z,M['headheld']=rigid.head(x,z,rx,rf,M['steady'],M['state'],fps);hd=[(v@R.T)*[1,-1,-1] for v in(x,z)]
     aim=(aim@R.T)*[1,-1,-1];fr=[None if f is None else [dict(zip('xyz',q)) for q in f[0]@R.T] for f in F];px=[None if f is None else [[q[0]*W,q[1]*H,q[2]*W] for q in f[1]] for f in F]
     for f,p in zip(F,px):
         if f is not None:   # head direction: nose and eye corners from the 3D points, steadier side-on than picture depth
             for i in(0,3,6):p[i]=(f[0][i]*400).tolist()
-    bvh,view,info=finish(landmarks_to_bvh(fr,px,(W,H),None,frames_hands=[(f[2] or None) if f else None for f in F],mirror=True,stabilize_feet=True,grounding=True),fps,F,(W,H),True,aim,hd)
+    bvh,view,info=finish(landmarks_to_bvh(fr,px,(W,H),None,frames_hands=[(f[2] or None) if f else None for f in F],mirror=True,stabilize_feet=True,grounding=True),fps,F,(W,H),True,aim,hd,room,metres)
     keep=[i for i,n in enumerate(view['names']) if n!='Site'];q=quat(info['G'][:,keep])
-    extra={} if M is None else dict(state=M['state'].tolist(),px=np.round(M['px'],1).tolist(),rawpx=np.round(M['raw'],1).tolist(),conf=np.round(M['conf'],2).tolist())
-    return json.dumps(dict(**extra,tracked=got,total=len(F),fps=fps,no_legs=no_legs,bvh=bvh,names=view['names'],parents=view['parents'],height=view['height'],rest=np.round(info['rest'],4).tolist(),pos=view['frames'],qn=[view['names'][i] for i in keep],q=np.round(q[1:],5).tolist()))
+    extra={} if M is None else dict(state=M['state'].tolist(),px=np.round(M['px'],1).tolist(),rawpx=np.round(M['raw'],1).tolist(),conf=np.round(M['conf'],2).tolist(),headheld=[int(v) for v in M.get('headheld',[])])
+    R_=dict(**extra,tracked=got,total=len(F),fps=fps,no_legs=no_legs,bvh=bvh,names=view['names'],parents=view['parents'],height=view['height'],rest=np.round(info['rest'],4).tolist(),pos=view['frames'],qn=[view['names'][i] for i in keep],q=np.round(q[1:],5).tolist());return (R_,info) if raw_ else R_
+def crowd(BD):
+    """Per frame: how deep two bodies still overlap, in metres, and where."""
+    if len(BD)<2:return []
+    I=[space.inside(BD[i],BD[j]) for i in range(len(BD)) for j in range(len(BD)) if i!=j];w=np.stack([x[0] for x in I]);k=w.argmax(0);t=np.arange(w.shape[1]);p=np.stack([x[2] for x in I])[k,t]
+    return np.round(np.c_[w[k,t],p],3).tolist()
+def together(d):
+    """Everybody in one room: same camera, same floor, real distances, hits that land."""
+    W,H=d['w'],d['h'];fps=d['fps']*d['slow'];Q=[]
+    for p in d['people']:
+        g=many(dict(p,w=W,h=H),W,H,fps);Q.append(g)
+    live=[i for i,g in enumerate(Q) if g is not None and int((~g[1]['miss']).sum())>=4];out=[dict(tracked=0,total=len(p['looks'])) for p in d['people']]
+    if not live:return dict(people=out)
+    P=[dict(px=Q[i][1]['px'],Q=Q[i][1]['steady'],state=Q[i][1]['state'],size=Q[i][1]['size']) for i in live];cam=space.room(P,W,H,fps,d.get('fov') or 48.)
+    BD=[]
+    for i,p in zip(live,P):   # someone at the side of the picture is seen at an angle: turn them back
+        F,M=Q[i];w=space.steer(np.array([f[0] for f in F]),p['px'],cam['f'],cam['cx']);F=[(w[t],*f[1:]) for t,f in enumerate(F)]
+        for k in('world','steady'):M[k]=space.steer(M[k],p['px'],cam['f'],cam['cx'])
+        r,info=one(dict(d['people'][i],w=W,h=H,fps=d['fps'],slow=d['slow']),(F,M),p['world'][:,[23,24]].mean(1)[:,[0,2]],p['metres'],True);out[i]=r;BD.append(space.Body(info['J'],info['M'],info['unit']));BD[-1].plant=info['plant']
+    E=space.meet(BD,P,cam,fps)
+    for e in E:e['a'],e['b']=live[e['a']],live[e['b']]
+    for i,b in zip(live,BD):
+        r=out[i];keep=[k for k,j in enumerate(b.J) if j[0]!='Site'];L=r['bvh'].splitlines();m=next(k for k,l in enumerate(L) if l.startswith('MOTION'));r['bvh']=write(L,m,b.M,fps);r['pos']=np.round(b.P[1:],3).tolist();r['q']=np.round(quat(b.G[:,keep])[1:],5).tolist();r['metre']=b.u;r['tall']=P[live.index(i)]['metres']
+        a,z=b.at('hips'),None;r['px3']=np.round(space.project(cam,np.stack([b.at(b.J[k][0]) for k in keep],1)),1).tolist()
+    return dict(people=out,camera=cam,hits=[{k:v for k,v in e.items()} for e in E],inside=crowd(BD))
+

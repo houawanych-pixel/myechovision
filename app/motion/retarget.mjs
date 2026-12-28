@@ -20,7 +20,7 @@ export function handTrack(frames, side, W, H, fps, every = 1) {
 }
 
 // m: a solved motion. root: the character as loaded. Returns an AnimationClip whose tracks point at the character's bones.
-export function retarget(m, root, { inPlace = false, hand = 'auto', fix = null, lock = true } = {}) {
+export function retarget(m, root, { inPlace = false, hand = 'auto', fix = null, lock = true, room = null } = {}) {
   const rig = inspect(root, fix), { map: M, all } = rig;
   if (!all.length) throw Error('This file has no skeleton. It needs to be a rigged character.');
   if (rig.missing.length) { const e = Error('This character is missing bones the motion needs: ' + rig.missing.slice(0, 4).map(label).join(', ') + '. Pick them by hand under the characters.'); e.rig = rig; throw e }
@@ -41,6 +41,8 @@ export function retarget(m, root, { inPlace = false, hand = 'auto', fix = null, 
   const N = m.q.length, qt = new Map(), put = (b, f, q) => { let a = qt.get(b); if (!a) { a = new Float32Array(N * 4); const r = L0.get(b); for (let i = 0; i < N; i++) r.toArray(a, i * 4); qt.set(b, a) } if (f) { const o = (f - 1) * 4; if (a[o] * q.x + a[o + 1] * q.y + a[o + 2] * q.z + a[o + 3] * q.w < 0) q.set(-q.x, -q.y, -q.z, -q.w) } q.toArray(a, f * 4) };
   const hp = new Float32Array(N * 3), parInv = M.hips.parent.matrixWorld.clone().invert(), hs = m.names.indexOf('hips'), F = { left: m.names.indexOf('leftFoot'), right: m.names.indexOf('rightFoot') }, srcFoot = Math.min(m.rest[F.left][1], m.rest[F.right][1]), box = new THREE.Box3().setFromObject(root), floor = box.min.y;
   const h0 = P0.get(M.hips), ankle0 = Math.min(P0.get(M.leftFoot).y, P0.get(M.rightFoot).y), legT = h0.y - ankle0, legS = m.rest[hs][1] - srcFoot, k = legT / legS, first = m.pos[0][hs];
+  // people in one shared room travel in real metres, whatever the size of their legs
+  const go = room ? room.metre * (box.max.y - box.min.y) / room.tall : k;
   const off = new Map(all.map(b => [b, b.position.clone().multiply(b.parent.getWorldScale(V()))]));
   // fingers: bend each joint around the knuckle line, starting from how the finger rests
   const track = m.hands || {}, digits = []; for (const s of SIDES) { const Fg = rig.fingers[s], h = M[s + 'Hand']; if (!h || !Object.keys(Fg).length) continue; const pose = hand === 'auto' ? (rig.coarse ? 'rest' : track[s]?.curls ? 'tracked' : 'relaxed') : hand; if (pose === 'rest') continue;
@@ -59,7 +61,7 @@ export function retarget(m, root, { inPlace = false, hand = 'auto', fix = null, 
   const chain = (b, f) => { const d = V(); while (b !== M.hips) { d.add(off.get(b).clone().applyQuaternion(parentW(b))); b = b.parent } return d }, foot = { left: [], right: [] }, hip = [];
   for (let f = 0; f < N; f++) {
     pose(f); for (const b of order) if (job.has(b) || (role.get(b) || '').endsWith('Shoulder')) store(b, f);
-    const p = m.pos[f][hs], y = new THREE.Vector3(inPlace ? h0.x : h0.x + (p[0] - first[0]) * k, 0, inPlace ? h0.z : h0.z + (p[2] - first[2]) * k), dl = chain(M.leftFoot, f), dr = chain(M.rightFoot, f);
+    const p = m.pos[f][hs], y = new THREE.Vector3(inPlace ? h0.x : h0.x + (p[0] - first[0]) * go, 0, inPlace ? h0.z : h0.z + (p[2] - first[2]) * go), dl = chain(M.leftFoot, f), dr = chain(M.rightFoot, f);
     // keep the lower foot at the height the motion says, whatever the leg proportions
     const want = Math.min(m.pos[f][F.left][1], m.pos[f][F.right][1]) - srcFoot; y.y = ankle0 + want * k - Math.min(dl.y, dr.y); hip.push(y); foot.left.push(dl.add(y)); foot.right.push(dr.add(y));
   }
@@ -84,5 +86,5 @@ export function retarget(m, root, { inPlace = false, hand = 'auto', fix = null, 
   if (slide.frames) for (const s of SIDES) if (goal[s]) for (let f = 1; f < N; f++) if (goal[s].D[f].on && goal[s].D[f - 1].on) slide.after += Math.hypot(foot[s][f].x - foot[s][f - 1].x, foot[s][f].z - foot[s][f - 1].z);
   const times = Float32Array.from({ length: N }, (_, i) => i / m.fps), tracks = [new THREE.VectorKeyframeTrack(M.hips.uuid + '.position', times, hp)]; for (const [b, a] of qt) tracks.push(new THREE.QuaternionKeyframeTrack(b.uuid + '.quaternion', times, a));
   const handMode = {}; for (const s of SIDES) handMode[s] = digits.find(g => g.s === s)?.pose || (Object.keys(rig.fingers[s]).length ? 'rest' : 'none');
-  return { clip: new THREE.AnimationClip('Captured motion', N / m.fps, tracks), floor, height: box.max.y - box.min.y, rig, driven: new Set(qt.keys()), hands: handMode, slide: slide.frames ? [slide.before, slide.after].map(v => v / slide.frames / (box.max.y - box.min.y) * 170 * m.fps) : null };
+  return { hip: [h0.x, h0.z], clip: new THREE.AnimationClip('Captured motion', N / m.fps, tracks), floor, height: box.max.y - box.min.y, rig, driven: new Set(qt.keys()), hands: handMode, slide: slide.frames ? [slide.before, slide.after].map(v => v / slide.frames / (box.max.y - box.min.y) * 170 * m.fps) : null };
 }

@@ -38,7 +38,7 @@ def neck_limits(R):
     yaw=np.arctan2(R[0,2],R[2,2]);pitch=np.arcsin(np.clip(-R[1,2],-1,1));roll=np.arctan2(R[1,0],R[1,1]);c=lambda v,m:np.sign(v)*(m*np.tanh(abs(v)/m) if abs(v)>m*.8 else abs(v))
     a,b,g=c(yaw,1.4),c(pitch,1.05),c(roll,.8);ca,sa,cb,sb,cg,sg=np.cos(a),np.sin(a),np.cos(b),np.sin(b),np.cos(g),np.sin(g)
     return np.array([[ca,0,sa],[0,1,0],[-sa,0,ca]])@np.array([[1,0,0],[0,cb,-sb],[0,sb,cb]])@np.array([[cg,-sg,0],[sg,cg,0],[0,0,1]])
-def clean(J,M,fps,track,size,aim=None,head=None):
+def clean(J,M,fps,track,size,aim=None,head=None,room=None):
     """J: [name,parent,offset,channels]; M: BVH rows (row 0 = rest pose); track: per-frame (world,raw,hands) or None.
     Returns new rows and joint positions."""
     ix={j[0]:i for i,j in enumerate(J) if j[0]!='Site'};ends={j[1]:i for i,j in enumerate(J) if j[0]=='Site'}
@@ -164,6 +164,8 @@ def clean(J,M,fps,track,size,aim=None,head=None):
         g=[ax[k][t]-ax[k][t-1] for k,l in enumerate(legs) if l['plant'][t] and l['plant'][t-1]]
         if g:vel[t]=-np.mean(g,0)
     drift=np.cumsum(vel,0);soft=drift-smooth(drift,int(fps*2.5));sh[:,[0,2]]=smooth(soft,max(3,int(fps*.1)))
+    if room is not None:   # the real path through the shared room; planted feet still decide the fine movement
+        n_=int(fps*1.1);go=room-P[1:,ix['hips']][:,[0,2]];sh[:,[0,2]]=smooth(go,n_)+smooth(drift-smooth(drift,n_),max(3,int(fps*.1)))
     calm=smooth(M[1:,:3]+sh,max(3,int(fps*.15)));sh=sh+(calm-M[1:,:3]-sh);root=calm.copy();lock=max(3,int(fps*.17))
     def targets(l,sh):
         """Pinned while planted; easing in and out of the pinned spot around it."""
