@@ -1,13 +1,13 @@
 // Fight mode: keeps two people apart through contact, overlap and swapping sides.
 // Idea from PHALP (Rajasegaran et al., CVPR 2022): remember how each person looks, where they are and how they were posed, predict the next frame, then match. Own code, runs on a phone.
-const CORE = [0, 11, 12, 23, 24, 25, 26], BODY = [11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28], TRUNK = [11, 12, 23, 24];
-const LIMBS = [[11, 13], [13, 15], [12, 14], [14, 16], [23, 25], [25, 27], [24, 26], [26, 28]];
+export const CORE = [0, 11, 12, 23, 24, 25, 26], BODY = [11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28], TRUNK = [11, 12, 23, 24];
+export const LIMBS = [[11, 13], [13, 15], [12, 14], [14, 16], [23, 25], [25, 27], [24, 26], [26, 28]];
 const SWAP = [0, 4, 5, 6, 1, 2, 3, 8, 7, 10, 9, 12, 11, 14, 13, 16, 15, 18, 17, 20, 19, 22, 21, 24, 23, 26, 25, 28, 27, 30, 29, 32, 31];
-const mid = (a, b, t = .5) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t], dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]), clamp = (v, a, b) => Math.min(b, Math.max(a, v));
-const mean = (p, ix) => ix.reduce((s, i) => [s[0] + p[i][0] / ix.length, s[1] + p[i][1] / ix.length], [0, 0]), gap = (a, b, ix) => ix.reduce((s, i) => s + dist(a[i], b[i]), 0) / ix.length;
+export const mid = (a, b, t = .5) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t], dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]), clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+export const mean = (p, ix) => ix.reduce((s, i) => [s[0] + p[i][0] / ix.length, s[1] + p[i][1] / ix.length], [0, 0]), gap = (a, b, ix) => ix.reduce((s, i) => s + dist(a[i], b[i]), 0) / ix.length;
 // standing height in pixels, from torso and leg lengths
-const reach = p => { const l = (a, b) => dist(p[a], p[b]); return 2.05 * (Math.max(l(11, 23), l(12, 24)) * .95 + (Math.max(l(23, 25), l(24, 26)) + Math.max(l(25, 27), l(26, 28))) * .62) };
-const bounds = p => { const q = [0, ...BODY].map(i => p[i]), X = q.map(v => v[0]), Y = q.map(v => v[1]); return [Math.min(...X), Math.min(...Y), Math.max(...X), Math.max(...Y)] };
+export const reach = p => { const l = (a, b) => dist(p[a], p[b]); return 2.05 * (Math.max(l(11, 23), l(12, 24)) * .95 + (Math.max(l(23, 25), l(24, 26)) + Math.max(l(25, 27), l(26, 28))) * .62) };
+export const bounds = p => { const q = [0, ...BODY].map(i => p[i]), X = q.map(v => v[0]), Y = q.map(v => v[1]); return [Math.min(...X), Math.min(...Y), Math.max(...X), Math.max(...Y)] };
 const lin = v => (v /= 255) > .04045 ? ((v + .055) / 1.055) ** 2.4 : v / 12.92, fl = t => t > .008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116;
 const lab = (r, g, b) => { r = lin(r); g = lin(g); b = lin(b); const x = fl((.4124 * r + .3576 * g + .1805 * b) / .9505), y = fl(.2126 * r + .7152 * g + .0722 * b), z = fl((.0193 * r + .1192 * g + .9505 * b) / 1.089); return [2.55 * (116 * y - 16), 500 * (x - y), 200 * (y - z)] };
 const median = a => a.sort((x, y) => x - y)[a.length >> 1];

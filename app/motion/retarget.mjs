@@ -9,11 +9,11 @@ const twistOf = (q, ax) => { const d = q.x * ax.x + q.y * ax.y + q.z * ax.z; let
 export const HANDS = { open: { finger: [0, 4, 3], thumb: [0, 2, 2], spread: 5 }, relaxed: { finger: [16, 26, 14], thumb: [8, 12, 12], spread: 2 }, fist: { finger: [82, 98, 62], thumb: [34, 38, 46], spread: 0 }, grip: { finger: [52, 66, 38], thumb: [26, 24, 26], spread: 0 } };
 
 // finger curls from the 21 tracked hand points, over the whole clip. null when the hand was not seen well enough.
-export function handTrack(frames, side, W, H, fps) {
+export function handTrack(frames, side, W, H, fps, every = 1) {
   const key = side === 'left' ? 'Left' : 'Right', CH = { thumb: [0, 1, 2, 3, 4], index: [0, 5, 6, 7, 8], middle: [0, 9, 10, 11, 12], ring: [0, 13, 14, 15, 16], pinky: [0, 17, 18, 19, 20] }, N = frames.length, seen = [];
   const raw = frames.map((f, i) => { const h = f?.[key]; if (!h) return null; const cw = f.box[2], ch = f.box[3], P = h.map(p => new THREE.Vector3(p[0] * cw, p[1] * ch, p[2] * cw)), size = P[0].distanceTo(P[9]), body = Math.hypot((f.pose[11][0] - f.pose[23][0]) * cw, (f.pose[11][1] - f.pose[23][1]) * ch); if (size < 9 || size > body * .75) return null; // too small to read, or not a hand
     seen.push(i); const o = {}; for (const [d, c] of Object.entries(CH)) { const a = [1, 2, 3].map(k => { const u = P[c[k]].clone().sub(P[c[k - 1]]), v = P[c[k + 1]].clone().sub(P[c[k]]); return u.angleTo(v) * 57.2958 }); o[d] = d === 'thumb' ? [clamp(a[0] - 20, 0, 45), clamp(a[1], 0, 60), clamp(a[2], 0, 75)] : [clamp(a[0] - 12, 0, 92), clamp(a[1], 0, 110), clamp(a[2], 0, 75)] } return o });
-  const share = seen.length / N; if (share < .35 || seen.length < 6) return { share, curls: null };
+  const share = seen.length / N * every; if (share < .35 || seen.length < 6) return { share, curls: null };
   // fill the gaps, then smooth: fingers are the noisiest thing the camera sees
   const val = (d, j) => { const v = new Float32Array(N); let k = 0; for (let i = 0; i < N; i++) { while (k + 1 < seen.length && seen[k + 1] <= i) k++; const a = seen[k], b = seen[Math.min(k + 1, seen.length - 1)], x = i <= a || a === b ? 0 : (i - a) / (b - a); v[i] = raw[a][d][j] * (1 - x) + raw[b][d][j] * x } const med = v.map((_, i) => [...v.subarray(Math.max(0, i - 3), i + 4)].sort((a, b) => a - b)[Math.min(3, v.subarray(Math.max(0, i - 3), i + 4).length >> 1)]), r = Math.max(2, Math.round(fps * .1)); return med.map((_, i) => { let s = 0, w = 0; for (let k = -r; k <= r; k++) { const j = i + k; if (j < 0 || j >= N) continue; const g = 1 + Math.cos(Math.PI * k / (r + 1)); s += med[j] * g; w += g } return s / w }) };
   const curls = {}; for (const d of FINGERS) curls[d] = [0, 1, 2].map(j => val(d, j)); return { share, curls };
