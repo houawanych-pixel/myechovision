@@ -63,6 +63,23 @@ def room(P,W,H,fps,fov=48.):
     mid=np.mean([p['world'][:,[23,24]].mean((0,1)) for p in P],0);mid[1]=0
     for p in P:p['world']=p['world']-mid
     return dict(f=float(f),cx=cx,cy=cy,tilt=float(th),h=float(h),mid=mid.tolist(),scale=[float(x) for x in s])
+CHAIN=[((23,25,27),(29,31)),((24,26,28),(30,32)),((11,13,15),(17,19,21)),((12,14,16),(18,20,22))]
+def lift(W,p,cam,fps):
+    """How far an arm or leg points at the camera: the tracker's guess, cross-checked with its length. A thigh that looks half as long as it is must point towards or away from us.
+    W: arrays (T,33,3) to correct in the same way, bone lengths stay."""
+    J=p['cam'];px=p['px'];st=p['state'];un=lambda v:v/(np.linalg.norm(v,axis=-1,keepdims=True)+1e-9);O=[w.copy() for w in W]
+    for (a,b,c),far in CHAIN:
+        for i,j in((a,b),(b,c)):
+            v=J[:,j]-J[:,i];ok=(st[:,i]==0)&(st[:,j]==0)
+            if ok.sum()<4:
+                for w,o in zip(W,O):o[:,j]=o[:,i]+w[:,j]-w[:,i]
+                continue
+            L=np.median(np.linalg.norm(v[ok],axis=1));d=(px[:,j]-px[:,i])/cam['f']*J[:,i,2:3]+(px[:,j]-[cam['cx'],cam['cy']])/cam['f']*v[:,2:3];r=np.minimum(np.linalg.norm(d,axis=1)/max(L,1e-6),1);m=un(v)[:,2];l=np.sqrt(1-r*r)*np.tanh(m/.1);dz=soft(np.where(ok,.5*(l-m),0),.1*fps)
+            for w,o in zip(W,O):
+                q=w[:,j]-w[:,i];n=np.linalg.norm(q,axis=1);u=q/(n[:,None]+1e-9);z=np.clip(u[:,2]+dz,-.985,.985);s=np.sqrt((1-z*z)/np.maximum(1-u[:,2]**2,1e-4));s=np.minimum(s,6);u=un(np.stack([u[:,0]*s,u[:,1]*s,z],1));o[:,j]=o[:,i]+u*n[:,None]
+        for w,o in zip(W,O):
+            for f in far:o[:,f]=o[:,c]+w[:,f]-w[:,c]
+    return O
 def project(cam,X):
     """Shared room back to picture points."""
     X=np.asarray(X)+cam['mid'];ct,sn=np.cos(cam['tilt']),np.sin(cam['tilt']);d=cam['h']-X[...,1];z=-X[...,2];y=d*ct-z*sn;zc=d*sn+z*ct;zc=np.maximum(zc,.05);return np.stack([cam['f']*X[...,0]/zc+cam['cx'],cam['f']*y/zc+cam['cy']],-1)
@@ -134,8 +151,9 @@ def touches(P,cam,fps):
                     x,y=(B['px'][:,a]+B['px'][:,b])/2,(B['px'][:,c]+B['px'][:,d])/2;q=near(tip,x,y);D.append(np.linalg.norm(q-tip,axis=1)/pm-w-rad*.6)
                 D=np.array(D);best=D.argmin(0);d=soft(D.min(0),.1*fps);mid=B['px'][:,[11,12,23,24]].mean(1);rel=(tip-mid)/pm[:,None];own=(tip-A['px'][:,[11,12,23,24]].mean(1))/pm[:,None]
                 v=np.gradient(soft(own,.08*fps),axis=0)*fps;to=mid-A['px'][:,[11,12,23,24]].mean(1);to=to/(np.linalg.norm(to,axis=1,keepdims=True)+1e-9);go=(v*to).sum(1);n=max(2,int((.45 if leg else .22)*fps));m=max(2,int(.14*fps));lift=(np.maximum(A['px'][:,27,1],A['px'][:,28,1])-tip[:,1])/pm
-                floor_=.3 if e in(27,28) else .62 if leg else -9
-                for s_,z in runs((d<.05)&seen&(lift>floor_)):
+                floor_=.3 if e in(27,28) else .52 if leg else -9
+                if e in(25,26):seen=seen&((A['px'][:,e,1]-A['px'][:,e-2,1])/pm<.2)   # a knee only strikes when it is up near the hip
+                for s_,z in runs((d<(.13 if leg else .07))&seen&(lift>floor_)):
                     for t in range(s_,z):
                         lo,hi=max(0,t-n),min(T,t+m+1);out=(own*to).sum(1)
                         if out[t]<out[max(0,t-m):hi].max()-1e-6 or t==T-1:continue   # the moment the arm or leg is out the furthest
@@ -160,30 +178,52 @@ def inside(A,B):
             for c,d,s,_ in SEG:
                 q=near(p,B.at(c),B.at(d));v=p-q;l=np.linalg.norm(v,axis=1);g=r+s-l;m=g>w;w=np.where(m,g,w);o[m]=(v/(l[:,None]+1e-9))[m];at[m]=((p+q)/2)[m]
     return w,o,at
+def react(B,t,way,fps):
+    """Does the body that was hit move with the blow right after? Speed picked up along the blow by head, chest or hips, m/s."""
+    r=0;n=max(2,int(.2*fps));T=len(B.P)-1
+    for k in('head','chest','hips'):
+        x=soft(B.at(k),.07*fps);v=np.gradient(x,axis=0)*fps;r=max(r,float(((v[t:min(T,t+n+1)]@way).max())-(v[max(0,t-n):t+1]@way).mean()))
+    return r
+def judge(BD,P,cam,fps):
+    """Look at the 3D as the picture alone gives it, before anything is moved, and say how sure each hit is.
+    Checked against fights with known answers: true touches measure under about 20 cm here, true misses mostly over 30 cm."""
+    E=[];T=len(BD[0].P)-1;n=max(1,int(round(.13*fps)))
+    for e in touches(P,cam,fps):
+        A,B=BD[e['a']],BD[e['b']];G=gaps(A,e['limb'],B);w=np.arange(max(0,e['t']-n),min(T,e['t']+n+1));D=np.array([q[1] for q in G])[:,w];pic=[i for i,q in enumerate(G) if q[0] in PARTS.get(e['part'],(e['part'],))]
+        low=D.min();mine=D[pic].min() if pic else 9
+        if mine>low+.07:e['part']=G[int(np.unravel_index(D.argmin(),D.shape)[0])][0];e['part']='chest' if e['part']=='belly' else e['part']   # the 3D says another spot
+        g=np.minimum.reduce([q[1] for q in G if q[0] in PARTS.get(e['part'],(e['part'],))]);k=int(w[g[w].argmin()]);p=A.at(tip_of(e['limb'])[0]);v=p[k]-p[max(0,k-n)];l=np.linalg.norm(v);way=v/l if l>1e-3 else np.array([0,0,1.])
+        e['t3']=k;e['gap0']=float(g[k]);e['way']=[round(float(x),3) for x in way];e['speed3']=round(float(np.linalg.norm(p[k]-p[max(0,k-n)])/n*fps),2);e['react']=round(react(B,k,way,fps),2)
+        seen=float(np.mean([P[e['a']]['state'][k][j]==0 for j in(LIMB[e['limb']][4] if e['limb'] in LIMB else KNEE[e['limb']][3])]));hid=seen<.6;c=e['gap0']-(.03 if e['react']>.9 else 0)
+        c=max(c,e['d2'])   # nothing is nearer in 3D than it already looks in the picture
+        e['sure']='confirmed' if c<.05 and not hid else 'probable' if c<.11 else 'uncertain' if c<.28 else 'miss';e['ok']=e['sure'] in('confirmed','probable');E.append(e)
+    # a kick that lands is one hit, not also a hit by the hand it brushes past
+    leg=lambda e:e['limb'].split()[0]
+    return [e for e in E if not ('hand' in e['limb'] and e['part'].split()[-1] in('shin','thigh') and any(k is not e and 'hand' not in k['limb'] and k['a']==e['b'] and k['b']==e['a'] and k['sure']!='miss' and leg(k)==e['part'].split()[0] and abs(k['t3']-e['t3'])<=.3*fps for k in E))]
 def meet(BD,P,cam,fps):
-    """Make the hits land and stop bodies from going through each other. Distance along the view is the least certain number there is, so that gives first; then the arm or leg, a little."""
-    E=touches(P,cam,fps) if len(BD)>1 else [];T=len(BD[0].P)-1;z=np.array([0,0,1.]);before=[]
+    """Bring real hits together and stop bodies from going through each other. The picture decides what is a hit; nothing is pulled together to make one."""
+    E=judge(BD,P,cam,fps) if len(BD)>1 else [];T=len(BD[0].P)-1;z=np.array([0,0,1.])
     for e in E:
-        g,n=gap_to(BD[e['a']],e['limb'],BD[e['b']],e['part']);lo,hi=max(0,e['t']-1),min(T,e['t']+2);k=lo+int(g[lo:hi].argmin());e['gap0']=float(g[k]);e['t3']=k;e['ok']=bool(g[k]<.62)
         # how much nearer in depth would make them touch
-        A,B=BD[e['a']],BD[e['b']];p=A.at(tip_of(e['limb'])[0])[k];best=0;cur=g[k]
+        A,B,k=BD[e['a']],BD[e['b']],e['t3'];p=A.at(tip_of(e['limb'])[0])[k];best=0;cur=e['gap0']
         if e['ok'] and cur>.01:
-            for d in np.linspace(-.6,.6,61):
-                r=min(np.linalg.norm(near((p+z*d)[None],B.at(a)[k:k+1],B.at(b)[k:k+1])[0]-p-z*d)-w-tip_of(e['limb'])[1] for a,b,w,nm in SEG if nm in PARTS.get(e['part'],(e['part'],)))
-                if r<cur-.004 and (abs(d)<abs(best) or r<max(cur-.02,.0)) :
-                    if r<cur-.004:cur,best=r,d
+            S=[(B.at(a)[k:k+1],B.at(b)[k:k+1],w) for a,b,w,nm in SEG if nm in PARTS.get(e['part'],(e['part'],))]
+            for d in sorted(np.linspace(-.16,.16,33),key=abs):
+                r=min(np.linalg.norm(near((p+z*d)[None],a,b)[0]-p-z*d)-w-tip_of(e['limb'])[1] for a,b,w in S)
+                if r<cur-.004:cur,best=r,d
+                if cur<.01:break
         e['dz']=float(best)
-    # one slow correction of the distance between two people, shared by both
+    # a small, short correction of the distance between two people around each real hit, shared by both
     for i in range(len(BD)):
         for j in range(i+1,len(BD)):
-            q=[(e['t3'],e['dz'] if e['a']==i else -e['dz']) for e in E if e['ok'] and {e['a'],e['b']}=={i,j}]
+            q=[(e['t3'],e['dz'] if e['a']==i else -e['dz'],1. if e['sure']=='confirmed' else .6) for e in E if e['ok'] and {e['a'],e['b']}=={i,j}]
             if not q:continue
-            t=np.arange(T);v=np.array([x[1] for x in q]);c=np.median(v);w=np.array([np.exp(-.5*((t-x[0])/(.9*fps))**2) for x in q]);d=c*.8+((v-c*.8)[:,None]*w).sum(0)/(w.sum(0)+.35);d=soft(np.clip(d,-.5,.5),1.2*fps);BD[i].shift(.5*d[:,None]*z);BD[j].shift(-.5*d[:,None]*z)
+            t=np.arange(T);w=np.array([x[2]*np.exp(-.5*((t-x[0])/(.45*fps))**2) for x in q]);d=(np.array([x[1] for x in q])[:,None]*w).sum(0)/(w.sum(0)+.35);d=soft(np.clip(d,-.16,.16),.6*fps);BD[i].shift(.5*d[:,None]*z);BD[j].shift(-.5*d[:,None]*z)
     # bodies are solid: ease them apart along the floor where trunks or limbs overlap
-    for _ in range(3):
+    for _ in range(6):
         for i in range(len(BD)):
             for j in range(i+1,len(BD)):
-                w,o,_=inside(BD[i],BD[j]);w=np.maximum(w-.025,0)
+                w,o,_=inside(BD[i],BD[j]);w=np.maximum(w-.02,0)
                 if w.max()<=0:continue
                 o=o*[1,0,1];l=np.linalg.norm(o,axis=1);sep=(BD[i].at('hips')-BD[j].at('hips'))*[1,0,1];o=np.where(l[:,None]>.3,o,sep);s=(o*sep).sum(1)<0;o[s]=sep[s];o=o/(np.linalg.norm(o,axis=1,keepdims=True)+1e-9)
                 r=max(2,int(.2*fps));f=np.pad(w,r,mode='edge');f=np.array([f[t:t+2*r+1].max() for t in range(T)]);d=soft(o,.5*fps)*soft(np.minimum(f,.22),.45*fps)[:,None]*.8;BD[i].shift(.5*d);BD[j].shift(-.5*d)
@@ -203,7 +243,9 @@ def meet(BD,P,cam,fps):
     r=max(2,int(.13*fps))
     for e in E:
         if not e['ok']:continue
-        A,B=BD[e['a']],BD[e['b']];g,n=gap_to(A,e['limb'],B,e['part']);k=e['t3'];m=np.clip(g[k]+.012,-.16,.2);mv=n[k]*m
+        A,B=BD[e['a']],BD[e['b']];g,n=gap_to(A,e['limb'],B,e['part']);k=e['t3'];m=np.clip(g[k]+.012,-.16,.13);mv=n[k]*m
         for t in range(max(0,k-r),min(T,k+r+1)) if e['limb'] in LIMB else ():A.reach(e['limb'],t,mv*(.5+.5*np.cos(np.pi*(t-k)/(r+1))))
         g,_=gap_to(A,e['limb'],B,e['part']);e['gap']=float(g[k]);e['at']=[round(float(x),3) for x in A.at(tip_of(e['limb'])[0])[k]]
-    return E
+    for e in E:
+        if 'at' not in e:e['at']=[round(float(x),3) for x in BD[e['a']].at(tip_of(e['limb'])[0])[e['t3']]];e['gap']=e['gap0']
+    return [e for e in E if e['sure']!='miss']

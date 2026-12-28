@@ -122,6 +122,7 @@ def many(d,W,H,fps):
     if sum(bool(f) for f in L)<4:return None
     px,wo,cf,miss,size=choose.path(L,W,H);raw0=px;fix=d.get('fix') or {}
     mm=np.median(np.linalg.norm((wo[:,11]+wo[:,12]-wo[:,23]-wo[:,24])/2,axis=1))/(size/3.4)
+    px,wo,cf=choose.nodrop(px.copy(),wo.copy(),cf.copy(),size,fps)
     if fix:px,wo,cf=by_hand(fix,px,wo,cf,mm,fps)
     nx,nw,state=choose.steady(px,wo,cf,size,W,H,fps);keep=np.zeros((len(px),33),bool)
     for q in fix.get('pins') or []:keep[max(0,int(q['f'])-1):int(q['f'])+2,int(q['j'])]=True
@@ -188,21 +189,26 @@ def crowd(BD):
     return np.round(np.c_[w[k,t],p],3).tolist()
 def together(d):
     """Everybody in one room: same camera, same floor, real distances, hits that land."""
-    W,H=d['w'],d['h'];fps=d['fps']*d['slow'];Q=[]
+    W,H=d['w'],d['h'];fps=d['fps']*d['slow'];Q=[];sw=[] if d.get('settled') or len(d['people'])<2 else choose.untangle([p['looks'] for p in d['people']],fps)
+    for t,a,b in sw:
+        A,B=d['people'][a],d['people'][b]
+        for k in('looks','hands'):
+            if A.get(k) and B.get(k):A[k],B[k]=A[k][:t]+B[k][t:],B[k][:t]+A[k][t:]
     for p in d['people']:
         g=many(dict(p,w=W,h=H),W,H,fps);Q.append(g)
     live=[i for i,g in enumerate(Q) if g is not None and int((~g[1]['miss']).sum())>=4];out=[dict(tracked=0,total=len(p['looks'])) for p in d['people']]
-    if not live:return dict(people=out)
+    if not live:return dict(people=out,swaps=sw)
     P=[dict(px=Q[i][1]['px'],Q=Q[i][1]['steady'],state=Q[i][1]['state'],size=Q[i][1]['size']) for i in live];cam=space.room(P,W,H,fps,d.get('fov') or 48.)
     BD=[]
     for i,p in zip(live,P):   # someone at the side of the picture is seen at an angle: turn them back
-        F,M=Q[i];w=space.steer(np.array([f[0] for f in F]),p['px'],cam['f'],cam['cx']);F=[(w[t],*f[1:]) for t,f in enumerate(F)]
+        F,M=Q[i];w=space.steer(np.array([f[0] for f in F]),p['px'],cam['f'],cam['cx'])
         for k in('world','steady'):M[k]=space.steer(M[k],p['px'],cam['f'],cam['cx'])
+        w,M['world'],M['steady']=space.lift([w,M['world'],M['steady']],p,cam,fps);F=[(w[t],*f[1:]) for t,f in enumerate(F)]
         r,info=one(dict(d['people'][i],w=W,h=H,fps=d['fps'],slow=d['slow']),(F,M),p['world'][:,[23,24]].mean(1)[:,[0,2]],p['metres'],True);out[i]=r;BD.append(space.Body(info['J'],info['M'],info['unit']));BD[-1].plant=info['plant']
     E=space.meet(BD,P,cam,fps)
     for e in E:e['a'],e['b']=live[e['a']],live[e['b']]
     for i,b in zip(live,BD):
         r=out[i];keep=[k for k,j in enumerate(b.J) if j[0]!='Site'];L=r['bvh'].splitlines();m=next(k for k,l in enumerate(L) if l.startswith('MOTION'));r['bvh']=write(L,m,b.M,fps);r['pos']=np.round(b.P[1:],3).tolist();r['q']=np.round(quat(b.G[:,keep])[1:],5).tolist();r['metre']=b.u;r['tall']=P[live.index(i)]['metres']
         a,z=b.at('hips'),None;r['px3']=np.round(space.project(cam,np.stack([b.at(b.J[k][0]) for k in keep],1)),1).tolist()
-    return dict(people=out,camera=cam,hits=[{k:v for k,v in e.items()} for e in E],inside=crowd(BD))
+    return dict(people=out,swaps=sw,camera=cam,hits=[{k:v for k,v in e.items()} for e in E],inside=crowd(BD))
 

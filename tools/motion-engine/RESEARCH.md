@@ -11,7 +11,7 @@
 | HumanInteraction (close interaction) | Close contact between two people | Code MIT; built on SMPL | No. GPU |
 | Multi-HMR | Several people in one pass, with depth | NAVER's own restrictive licence | No |
 | Scene-Aware 3D Multi-Human (MPI) | Solves every person's position, scale and the floor together | Not checked in detail | Method studied, code not used |
-| SAM 3D Body (Meta) | Strong single-picture 3D body on the MHR body instead of SMPL | SAM License: commercial use allowed with conditions | Not in a browser. Best candidate for a paid GPU server |
+| SAM 3D Body (Meta) | Strong single-picture 3D body on the MHR body instead of SMPL | SAM License: commercial use allowed with conditions | Not in a browser (several seconds a picture on a graphics card; the 2026 "Fast SAM 3D Body" paper reports about 65 ms). Best candidate for a paid GPU server |
 | "Kinesia" | | No matching project found | |
 
 SMPL's own page prohibits commercial use without a separate licence. That rules out shipping anything that needs it.

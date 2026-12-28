@@ -26,6 +26,33 @@ def local(x,w,fps,base,need,wide=1.2):
         if s<1e-6:out[i]=x[i];continue
         V=np.vander(d,deg+1,increasing=True);A=(V*k[:,None]).T@V+1e-6*np.diag([0]+[1]*deg);out[i]=np.linalg.solve(A,(V*k[:,None]).T@X)[0]
     return out
+def untangle(LL,fps):
+    """People who trade place and facing from one moment to the next did not move that fast: the tracking changed bodies. LL: per person, per frame, looks (px 33x3 or 33x2, world).
+    Returns [(frame, a, b)]: from that frame on a and b must be traded back."""
+    n=len(LL);T=len(LL[0]);X=np.full((n,T,5),np.nan)
+    for k,L in enumerate(LL):
+        for t,f in enumerate(L):
+            if not f:continue
+            p=np.median([np.array(q['px'],float)[TR,:2] for q in f],0);w=np.median([np.array(q['world'],float)[TR] for q in f],0);d=(w[0]+w[2]-w[1]-w[3])[[0,2]];d=d/(np.linalg.norm(d)+1e-6);z=np.linalg.norm((p[0]+p[1]-p[2]-p[3])/2);X[k,t]=[*p.mean(0),z,*d]
+    size=np.array([np.nanmedian(x[:,2])*3.4 if np.isfinite(x[:,2]).any() else 1 for x in X]);far=int(.7*fps);out=[]
+    def end(k,t,step):   # where someone was in the last (next) few frames they were seen, carried on with their own speed
+        i=[u for u in (range(t-1,max(-1,t-1-far),-1) if step<0 else range(t,min(T,t+far))) if np.isfinite(X[k,u,0])][:max(5,int(.2*fps))]
+        if len(i)<4:return None
+        i=np.array(i);Y=X[k,i];v=[np.polyfit(i,Y[:,c],1)[0] for c in(0,1)];gap=t-i.mean();m=np.median(Y[:,:2],0)+np.clip(v,-.02*size[k],.02*size[k])*gap*.6;f=np.median(Y[:,3:],0);return m,f/(np.linalg.norm(f)+1e-6),np.median(Y[:,2])
+    def dist(p,q,z):return np.linalg.norm(p[0]-q[0])/z+.18*(1-p[1]@q[1])+.25*abs(np.log(p[2]/q[2]))
+    for _ in range(8):
+        best=(0,)
+        for a in range(n):
+            for b in range(a+1,n):
+                z=(size[a]+size[b])/2
+                for t in range(4,T-4):
+                    E=[end(a,t,-1),end(b,t,-1),end(a,t,1),end(b,t,1)]
+                    if any(e is None for e in E):continue
+                    g=dist(E[0],E[2],z)+dist(E[1],E[3],z)-dist(E[0],E[3],z)-dist(E[1],E[2],z)
+                    if g>max(.3,best[0]):best=(g,t,a,b)
+        if len(best)<2:break
+        _,t,a,b=best;out.append((int(t),a,b));X[[a,b],t:]=X[[b,a],t:]
+    return sorted(out)
 def path(L,W,H):
     """L[t]: list of looks (px 33x2, world 33x3, vis 33). Returns px, world, conf (T,33) and which frames had nobody."""
     T=len(L);have=[t for t in range(T) if L[t]];N=len(have);C=[L[t] for t in have]
@@ -59,6 +86,10 @@ def path(L,W,H):
         for i in range(N):
             p,v,q=P2[i],V2[i],Q2[i];hang=np.linalg.norm(p[:,[a,b]]-px[i][[a,b]],axis=2).mean(1)/size;near=(np.linalg.norm(p[:,c]-p[:,d],axis=1)+np.linalg.norm(p[:,e]-p[:,f],axis=1))/size
             seen=np.minimum(v[:,J],.9);n=len(p)//2;U.append(1.6*(1-seen.mean(1))+2.5*np.minimum(hang,.4)+(.5*np.clip(1-near/.09,0,1) if S is LEG else 0)+4*sum(np.clip(np.linalg.norm(p[:,x]-p[:,y],axis=1)/size-(.29 if S is LEG else .21),0,.2) for x,y in((a,c),(b,d),(c,e),(d,f)))+.02*np.r_[np.zeros(n),np.ones(n)])
+            hi=float(np.minimum.reduce([v[:,j] for j in J]).max());own=np.minimum.reduce([v[:,j] for j in J])
+            if hi>.75:U[-1]=U[-1]+1.1*(hi-own)   # one look is sure of the whole limb: the doubtful ones count for less
+            if S is LEG:   # one look clearly sees the other foot somewhere else: then 'both legs in one place' is the mistake, however many looks say it
+                sep=np.linalg.norm(p[:,e]-p[:,f],axis=1)/size;sure=np.minimum(v[:,e],v[:,f]);U[-1]=U[-1]+1.3*float((sure*np.clip((sep-.2)/.15,0,1)).max())*np.clip(1-sep/.16,0,1)
         def pl(i):
             t=0
             for j,w in((c,1.),(d,1.),(e,1.),(f,1.)):
@@ -74,6 +105,24 @@ def path(L,W,H):
                 px[i][K]=pp[K];wo[i][K]=wo[i][h]+qq[K];cf[i][K]=vv[K]
     t=np.arange(T);full=lambda x:np.stack([np.interp(t,have,y) for y in x.reshape(N,-1).T],1).reshape((T,)+x.shape[1:]);PX,WO,CF=full(px),full(wo),full(cf);miss=np.ones(T,bool);miss[have]=False;CF[miss]=0
     return PX,WO,CF,miss,size
+def nodrop(px,wo,cf,size,fps):
+    """A foot that is up, reads as standing next to the other foot for a moment, and is up again never came down: no foot is that fast. Those readings are the pose model's habit of drawing both legs on the one it sees. Bridge them."""
+    T=len(px);n=max(2,int(.3*fps));rel=np.stack([px[:,27]-px[:,23],px[:,28]-px[:,24]],1)/size;sep=np.linalg.norm(px[:,27]-px[:,28],axis=1)/size;m=sep<.17;t=0
+    while t<T:
+        if not m[t]:t+=1;continue
+        b=t
+        while b<T and m[b]:b+=1
+        a=t;t=b
+        if a<1 or b>=T or b-a>n or min(sep[a-1],sep[b])<.24:continue
+        k=((np.arange(a,b)-a+1)/(b-a+1))[:,None];g=[]
+        for i in(0,1):e=rel[a-1,i]*(1-k)+rel[b,i]*k;g.append(np.linalg.norm(rel[a:b,i]-e,axis=1).max())
+        i=int(np.argmax(g));stay=np.linalg.norm(rel[a-1,1-i]-rel[b,1-i])
+        if g[i]<.16 or g[i]<1.6*g[1-i] or np.linalg.norm(rel[a-1,i]-rel[b,i])>.75*(g[i]+.1):continue
+        h=(23,24)[i]
+        for j in((25,27,29,31),(26,28,30,32))[i]:
+            for X in(px,wo):X[a:b,j]=X[a:b,h]+(X[a-1,j]-X[a-1,h])*(1-k)+(X[b,j]-X[b,h])*k
+            cf[a:b,j]=np.minimum(cf[a:b,j],.4)
+    return px,wo,cf
 LOW=.12;JUMP=.2;LO=1.;HI=1.;NEED=1.;ZL=1.3
 def steady(px,wo,cf,size,W,H,fps):
     """Confidence-weighted smoothing. Limbs are smoothed relative to the joint they hang from, so a shaky trunk does not shake them."""
