@@ -23,10 +23,10 @@ export class People extends FightTracker {
         for (const z of [1, 1.2, 1.45]) for (const r of h > w * .9 ? [0] : [0, 90, -90]) { const q = await net.look(src, c, z * Z, r), v = q.score * avg(q.vis, BODY); if (!best || v > bv) { bv = v; best = q } }
         if (bv <= .25) { out.push([]); continue } p = best.px; f.size = Math.max(reach(p), .45 * Z);
       }
-      const c = hips(p), z = f.size, up = lean(p), level = Math.abs(up) < 40, tries = [[c, 1.14 * z, up, 0]];
-      if (full) tries.push([c, 1.14 * z, up * .5 - 20 * (this.t % 2), 0], [c, 1.14 * z, up * .5 + 20 * (this.t % 2), 1], [c, 1.38 * z, level ? 0 : up, 1]); else tries.push([c, 1.2 * z, up, 1]);
-      if (full && Math.abs(up) > 35) tries.push([c, 1.14 * z, 0, 0]);
-      if (f.home.length > 4 && (f.lost || full && this.t % 3 === 0)) tries.push([[med(f.home.map(h => h[0])), med(f.home.map(h => h[1]))], 1.2 * med(f.home.map(h => h[2])), Math.abs(up) < 50 ? 0 : up, 0]);
+      const c = hips(p), z = f.size, up = lean(p), level = Math.abs(up) < 40, tries = [[c, 1.14 * z, up, 0]], easy = net.ms > 110 && f.n > 8 && !f.weak && !f.lost && f.at < .3 && Math.abs(up) < 30 && !F.some((_, j) => j !== k && touch(k, j)); // slow device, clear view of one person: two looks are enough
+      if (easy) tries.push([c, 1.2 * z, 0, 1]); else if (full) tries.push([c, 1.14 * z, up * .5 - 20 * (this.t % 2), 0], [c, 1.14 * z, up * .5 + 20 * (this.t % 2), 1], [c, 1.38 * z, level ? 0 : up, 1]); else tries.push([c, 1.2 * z, up, 1]);
+      if (full && !easy && Math.abs(up) > 35) tries.push([c, 1.14 * z, 0, 0]);
+      if (f.home.length > 4 && (f.lost || full && !easy && this.t % 3 === 0)) tries.push([[med(f.home.map(h => h[0])), med(f.home.map(h => h[1]))], 1.2 * med(f.home.map(h => h[2])), Math.abs(up) < 50 ? 0 : up, 0]);
       if (f.lost || f.weak) { const q = [clamp(f.last[0], .05 * W, .95 * W), clamp(f.last[1], .05 * H, .95 * H)]; for (const r of [0, up, 60, -60, 100, -100]) tries.push([q, 1.1 * z, r, 0]) }
       for (const [c, sz, r, fl] of tries) {
         const q = await net.look(src, c, sz, r, !!fl), R = reach(q.px) / z; if (q.score < .5 || q.trunk < .5 || f.n > 5 && !(R > .45 && R < 1.9)) continue;
@@ -51,7 +51,7 @@ export class People extends FightTracker {
     F.forEach((f, k) => {
       if (!out[k].length) { f.lost++; f.weak = true; if (f.P && f.lost <= 6) { f.V = f.V.map(v => [v[0] * .6, v[1] * .6]); const h = mean(f.V, T4); f.P = f.P.map(p => [p[0] + h[0], p[1] + h[1]]) } return }
       const q = pick(out[k]), p = q.px; let v = p.map(() => [0, 0]); if (f.P) { if (f.lost) { const a = mean(p, T4), b = mean(f.P, T4), h = [(a[0] - b[0]) / (f.lost + 1), (a[1] - b[1]) / (f.lost + 1)]; v = p.map(() => h) } else v = p.map((q, i) => [q[0] - f.P[i][0], q[1] - f.P[i][1]]) }
-      f.V = v.map((x, i) => [.5 * x[0] + .5 * (f.V?.[i][0] || 0), .5 * x[1] + .5 * (f.V?.[i][1] || 0)]); f.P = p; f.lost = 0; f.n++; const z = reach(p); f.size = f.n > 5 ? .97 * f.size + .03 * z : Math.max(z, .6 * f.size);
+      f.at = q.cost; f.V = v.map((x, i) => [.5 * x[0] + .5 * (f.V?.[i][0] || 0), .5 * x[1] + .5 * (f.V?.[i][1] || 0)]); f.P = p; f.lost = 0; f.n++; const z = reach(p); f.size = f.n > 5 ? .97 * f.size + .03 * z : Math.max(z, .6 * f.size);
       const h = hips(p), g = [27, 28].map(j => [p[j][0] - h[0], p[j][1] - h[1]]); f.leg ||= g; f.down = Math.abs(lean(p)) > 50 || Math.max(g[0][1], g[1][1]) < .28 * f.size && avg(q.vis, T4) > .5 ? 25 : Math.max(0, f.down - 1); f.leg = f.leg.map((o, i) => q.vis[27 + i] > .5 ? g[i] : o); f.last = mean(p, T4); f.weak = avg(q.vis, T4) < .6 || q.cost > .5; const R = z / f.size; if (R > .72 && R < 1.4 && avg(q.vis, T4) > .5) f.home = [...f.home, [...h, f.size]].slice(-12);
       if (!f.look || !F.some((_, j) => j !== k && touch(k, j))) { const L = this.lookOf(p), t = f.n > 12 ? .06 : .3; f.look = f.look ? L.map((q, i) => !q ? f.look[i] : !f.look[i] ? q : q.map((x, j) => x * t + f.look[i][j] * (1 - t))) : L }
     });

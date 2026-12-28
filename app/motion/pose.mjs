@@ -3,7 +3,6 @@
 const HERE = new URL('.', import.meta.url), S = 256, sg = x => 1 / (1 + Math.exp(-Math.max(-30, Math.min(30, x))));
 export const SWAP = [0, 4, 5, 6, 1, 2, 3, 8, 7, 10, 9, 12, 11, 14, 13, 16, 15, 18, 17, 20, 19, 22, 21, 24, 23, 26, 25, 28, 27, 30, 29, 32, 31];
 let ready = null;
-const script = src => new Promise((r, j) => { const s = document.createElement('script'); s.src = src; s.onload = r; s.onerror = () => j(Error('The tracker could not be downloaded. Check your connection.')); document.head.append(s) });
 async function fetchModel(tell) {
   const u = new URL('../vendor/pose/pose_heavy.onnx?v=1', HERE).href; let c = null; try { c = await caches.open('motion-model-1'); const m = await c.match(u); if (m) return m.arrayBuffer() } catch { }
   const r = await fetch(u); if (!r.ok) throw Error('The tracker could not be downloaded. Check your connection.'); const n = +r.headers.get('content-length') || 28e6, parts = []; let got = 0;
@@ -11,18 +10,18 @@ async function fetchModel(tell) {
 }
 export function loadPose(tell) { return ready ||= start(tell).catch(e => { ready = null; throw e }) }
 async function start(tell) {
-  if (!window.ort) await script(new URL('../vendor/ort/ort.all.min.js', HERE).href); const ort = window.ort, buf = await fetchModel(tell); ort.env.wasm.wasmPaths = new URL('../vendor/ort/', HERE).href; ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, Math.max(1, (navigator.hardwareConcurrency || 2) - 1)) : 1; ort.env.logLevel = 'error';
+  const ort = await import('../vendor/ort2/ort.webgpu.min.mjs'), buf = await fetchModel(tell); ort.env.wasm.wasmPaths = new URL('../vendor/ort2/', HERE).href; ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, Math.max(1, (navigator.hardwareConcurrency || 2) - 1)) : 1; ort.env.logLevel = 'error';
   const open = ep => ort.InferenceSession.create(new Uint8Array(buf.slice(0)), { executionProviders: [ep], graphOptimizationLevel: 'all' }), cpu = await open('wasm');
   let use = new Pose(ort, cpu, 'wasm'); if (!navigator.gpu || /nogpu/.test(location.search)) return use;
   // the graphics chip is much faster, but some give wrong answers. Trust it only if it agrees with the processor.
   try {
     if (!await navigator.gpu.requestAdapter()) return use; const gpu = new Pose(ort, await open('webgpu'), 'webgpu'), x = new Float32Array(S * S * 3).map((_, i) => .5 + .5 * Math.sin(i * .013) * Math.cos(i * .00071)), run = async p => { const t = performance.now(), r = await p.raw(x); return [r, performance.now() - t] };
-    await run(gpu); const [a, ta] = await run(use), [b, tb] = await run(gpu); let far = 0; for (let i = 0; i < 195; i++) far = Math.max(far, Math.abs(a.L[i] - b.L[i])); if (far < 1.5 && tb < ta) { cpu.release?.(); use = gpu } else gpu.s.release?.();
+    await run(gpu); await run(use); const [a, ta] = await run(use), [b, tb] = await run(gpu); let far = 0; for (let i = 0; i < 195; i++) far = Math.max(far, Math.abs(a.L[i] - b.L[i])); if (far < 1.5 && tb < ta) { cpu.release?.(); use = gpu; gpu.ms = tb } else gpu.s.release?.();
   } catch { } return use;
 }
 class Pose {
-  constructor(ort, s, on) { this.ort = ort; this.s = s; this.on = on; this.calls = 0; this.can = Object.assign(document.createElement('canvas'), { width: S, height: S }); this.cx = this.can.getContext('2d', { willReadFrequently: true }); this.soft = Object.assign(document.createElement('canvas'), { width: S, height: S }); this.sx = this.soft.getContext('2d'); this.tiny = Object.assign(document.createElement('canvas'), { width: 10, height: 10 }) }
-  async raw(x) { const r = await this.s.run({ input_1: new this.ort.Tensor('float32', x, [1, S, S, 3]) }), g = n => r[n].data; return { L: g('Identity'), score: g('Identity_1')[0], H: g('Identity_3'), M: g('Identity_2'), Q: g('Identity_4') } }
+  constructor(ort, s, on) { this.ort = ort; this.s = s; this.on = on; this.calls = 0; this.ms = 0; this.can = Object.assign(document.createElement('canvas'), { width: S, height: S }); this.cx = this.can.getContext('2d', { willReadFrequently: true }); this.soft = Object.assign(document.createElement('canvas'), { width: S, height: S }); this.sx = this.soft.getContext('2d'); this.tiny = Object.assign(document.createElement('canvas'), { width: 10, height: 10 }) }
+  async raw(x) { const t = performance.now(), r = await this.s.run({ input_1: new this.ort.Tensor('float32', x, [1, S, S, 3]) }), g = n => r[n].data; this.ms = this.ms ? this.ms * .9 + (performance.now() - t) * .1 : performance.now() - t; return { L: g('Identity'), score: g('Identity_1')[0], H: g('Identity_3'), M: g('Identity_2'), Q: g('Identity_4') } }
   // src: the frame. c: centre in pixels. size: side of the square. rot: degrees the body leans clockwise. hide: another person's points whose legs are blurred out
   async look(src, c, size, rot = 0, flip = false, hide = null) {
     const k = S / size, a = rot * Math.PI / 180, A = k * Math.cos(a), B = k * Math.sin(a), e = S / 2 - A * c[0] - B * c[1], f = S / 2 + B * c[0] - A * c[1], x = this.cx, set = t => flip ? t.setTransform(-A, -B, -B, A, S - e, f) : t.setTransform(A, -B, B, A, e, f);
