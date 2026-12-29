@@ -14,13 +14,16 @@ def viterbi(U,pair):
     for b in B[::-1]:p.append(int(b[p[-1]]))
     return p[::-1]
 def local(x,w,fps,base,need,wide=1.2):
+    need=np.broadcast_to(need,(len(x),))
+    return _local(x,w,fps,base,need,wide)
+def _local(x,w,fps,base,need,wide):
     """Smooth x (T,d) with weights w (T): a short window that keeps peaks where the joint was seen well, a longer one where it was not."""
     T=len(x);out=np.empty_like(x);t=np.arange(T)
     for i in range(T):
         h=base[i]*fps/2
         while 1:
             H=int(np.ceil(h));a,b=max(0,i-H),min(T,i+H+1);d=(t[a:b]-i)/(h+1);k=np.clip(1-d*d,0,1)**2*w[a:b];s=k.sum()
-            if s>=need*min(1,(b-a)/(2*H+1)+.25) or h>=wide*fps:break
+            if s>=need[i]*min(1,(b-a)/(2*H+1)+.25) or h>=wide*fps:break
             h*=1.5
         X=x[a:b];deg=2 if h<=base[i]*fps/2*1.01 and (k>.05).sum()>4 else 1 if (k>.02).sum()>3 and h<.5*fps else 0
         if s<1e-6:out[i]=x[i];continue
@@ -123,22 +126,25 @@ def nodrop(px,wo,cf,size,fps):
             for X in(px,wo):X[a:b,j]=X[a:b,h]+(X[a-1,j]-X[a-1,h])*(1-k)+(X[b,j]-X[b,h])*k
             cf[a:b,j]=np.minimum(cf[a:b,j],.4)
     return px,wo,cf
-LOW=.12;JUMP=.2;LO=1.;HI=1.;NEED=1.;ZL=1.3
+LOW=.12;JUMP=.2;LO=1.;HI=1.;NEED=1.;ZL=1.3;MED=2;AR=1.;SPAN=5;NF=1.;CO=(.8,.2);FT=(1.,.6)
 def steady(px,wo,cf,size,W,H,fps):
     """Confidence-weighted smoothing. Limbs are smoothed relative to the joint they hang from, so a shaky trunk does not shake them."""
     T=len(px);m=.01*W;out=(px[...,0]<m)|(px[...,0]>W-m)|(px[...,1]<m)|(px[...,1]>H-m);w=np.clip((cf-.05)/.5,0,1)*(1-LOW)+LOW;w[out]*=.15
     # a joint that jumps away for a frame or two and comes back was a misread
-    p=np.pad(px,[(3,3),(0,0),(0,0)],mode='edge');med=np.median(np.stack([p[i:i+T] for i in range(7)]),0);w=w*np.where(np.linalg.norm(px-med,axis=2)>JUMP*size,.08,1)
+    p=np.pad(px,[(MED,MED),(0,0),(0,0)],mode='edge');med=np.median(np.stack([p[i:i+T] for i in range(2*MED+1)]),0);w=w*np.where(np.linalg.norm(px-med,axis=2)>JUMP*size,.08,1)
     par={13:11,14:12,15:13,16:14,25:23,26:24,27:25,28:26,17:15,19:15,21:15,18:16,20:16,22:16,29:27,31:27,30:28,32:28};nx,nw=px.copy(),wo.copy();c2=(px[:,TR]).mean(1);cw=wo[:,TR].mean(1)
-    def run(x,ww,lo,hi,need):
-        k=np.ones(5)/5;q=np.pad(x,[(2,2),(0,0)],mode='edge');q=np.stack([np.convolve(y,k,'valid') for y in q.T],1);sp=np.linalg.norm(np.gradient(q,axis=0),axis=1)*fps;r=max(1,int(.08*fps));e=np.pad(sp,r,mode='edge');sp=np.array([e[i:i+2*r+1].max() for i in range(T)]);f=np.clip((sp-.25)/.9,0,1)  # body heights a second
-        return local(x,ww,fps,HI*hi*(1-f)+LO*lo*f,need*NEED)
+    def run(x,ww,lo,hi,need,nf=1.):
+        n_=max(3,int(SPAN*fps/30)|1);k=np.ones(n_)/n_;q=np.pad(x,[(n_//2,n_//2),(0,0)],mode='edge');q=np.stack([np.convolve(y,k,'valid') for y in q.T],1);sp=np.linalg.norm(np.gradient(q,axis=0),axis=1)*fps;r=max(1,int(.08*fps))
+        if nf<1:   # a strike travels one way for several frames; flicker goes back and forth and gets nowhere
+            h=max(2,int(round(.07*fps)));p_=np.pad(x,[(h,h),(0,0)],mode='edge');net=np.linalg.norm(p_[2*h:]-p_[:-2*h],axis=1);way=np.array([np.linalg.norm(np.diff(p_[i:i+2*h+1],axis=0),axis=1).sum() for i in range(T)]);sp=np.maximum((sp-.25)/.9,(net/(2*h)*fps-FT[0])/FT[1]*np.clip((net/(way+1e-6)-CO[0])/CO[1],0,1))*.9+.25;e=np.pad(ww,h+1,mode='edge');firm=np.clip((np.array([e[i:i+2*h+3].min() for i in range(T)])-.75)/.2,0,1);lo=lo/AR*(1-firm)+lo*firm;nf=nf*firm+1-firm   # only where the arm was clearly seen all the way
+        e=np.pad(sp,r,mode='edge');sp=np.array([e[i:i+2*r+1].max() for i in range(T)]);f=np.clip((sp-.25)/.9,0,1)  # body heights a second
+        return local(x,ww,fps,HI*hi*(1-f)+LO*lo*f,need*NEED*(1-f*(1-nf)))
     base=run(c2/size,w[:,TR].mean(1),.2,.4,1.2)*size
     for j in HEAD+TR:
         nx[:,j]=base+run((px[:,j]-c2)/size,w[:,j],.24,.5,1.4)*size;nw[:,j]=run(wo[:,j]-cw,w[:,j],.3,.6,1.8)
     for j in(13,14,25,26,15,16,27,28,17,19,21,18,20,22,29,31,30,32):
         q=par[j];s=np.minimum(w[:,j],w[:,q]);z=np.concatenate([(px[:,j]-px[:,q])/size,wo[:,j]-wo[:,q]],1)
-        a=run(z[:,:2],s,.2,.5,1.2);b=run(z[:,2:],s,.26*ZL,.55*ZL,1.5);nx[:,j]=nx[:,q]+a*size;nw[:,j]=nw[:,q]+b
+        g=AR if j in(13,14,15,16) else 1.;a=run(z[:,:2],s,.2*g,.5,1.2,NF if g<1 else 1.);b=run(z[:,2:],s,.26*ZL*g,.55*ZL,1.5,NF if g<1 else 1.);nx[:,j]=nx[:,q]+a*size;nw[:,j]=nw[:,q]+b
     state=np.where(out,2,np.where(cf<.35,1,0));return nx,nw,state   # 0 seen, 1 hidden and estimated, 2 outside the picture
 
 def face(wo,cf,fps):

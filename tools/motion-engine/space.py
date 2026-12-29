@@ -24,6 +24,21 @@ def standing(Q,px,st,fps,size):
     for a,h,t_ in FOOT:
         p=soft(px[:,[a,h,t_]].mean(1),.1*fps);v=np.linalg.norm(np.gradient(p,axis=0),axis=1)*fps/size;r.append((v<.35)&(st[:,a]==0))
     ay=np.stack([px[:,27,1],px[:,28,1]],1);low=ay.max(1);r=np.stack(r,1)&(ay>low[:,None]-.05*size);return r
+SOB,SAC,SAN,SVE=.15,5.,.05,1.6   # metres of doubt in one depth reading, m/s2 and m/s a body may do, metres a planted foot may seem to move
+def anchored(z,w,X,on,fps):
+    """Depth of a body over the whole clip at once. Readings from the picture count by how much of the body was seen; a planted foot is an anchor: its place on the floor
+    is one unknown number for as long as it stands there, and the body moves around it. Readings that no body could follow lose their say."""
+    T=len(z);A=[];K=[(i,a,b) for i in range(2) for a,b in runs(on[:,i]) if b-a>=max(4,.13*fps)];n=T+len(K)
+    if T<5:return z
+    N=np.zeros((n,n));ac=1/(SAC/fps**2)**2/6;ve=1/(SVE/fps)**2/6
+    D2=np.diff(np.eye(T),2,axis=0);D1=np.diff(np.eye(T),axis=0);N[:T,:T]=ac*D2.T@D2+ve*D1.T@D1;g=np.zeros(n)
+    for q,(i,a,b) in enumerate(K):
+        c=1/SAN**2/3;off=X[:,FOOT[i][0],2]
+        for t in range(a,b):N[t,t]+=c;N[T+q,T+q]+=c;N[t,T+q]-=c;N[T+q,t]-=c;g[t]-=c*off[t];g[T+q]+=c*off[t]
+    r=np.ones(T);corr=max(1.,.2*fps);x=z
+    for _ in range(8):
+        o=w*r/SOB**2/corr;M=N.copy();M[np.arange(T),np.arange(T)]+=o;h=g.copy();h[:T]+=o*z;M[np.arange(n),np.arange(n)]+=1e-9;x=np.linalg.solve(M,h)[:T];r=1/(1+((z-x)/.18)**2)
+    return x
 def room(P,W,H,fps,fov=48.):
     """P: list of dicts px (T,33,2), Q (T,33,3) connected rig, state, size. Fills in root (T,3) for each and returns the camera."""
     f=.5*H/np.tan(np.radians(fov)/2) if H>=W else .5*W/np.tan(np.radians(max(fov,55.))/2);cx,cy=W/2,H/2;lean=[]
@@ -54,7 +69,7 @@ def room(P,W,H,fps,fov=48.):
         num,den=tz*wt,wt.copy()
         for i,(a,_,_) in enumerate(FOOT):
             v=(p['px'][:,a,1]-cy)/f;z=(h-.0)/np.maximum(v*ct+sn,1e-3)-X[:,a,2];g=p['on'][:,i]&(np.abs(z-tz)<.9);num=num+np.where(g,3*z,0);den=den+np.where(g,3.,0)
-        z=num/den;r=np.abs(z-np.median(np.stack([np.roll(z,i) for i in range(-3,4)]),0));den=den/(1+(r/.1)**2);n_=.5*fps;z=soft(z*den,n_)/soft(den,n_)
+        seen=(p['state'][:,BODY]==0).mean(1);z=anchored(num/den,den*np.clip((seen-.25)/.6,.02,1)**2,X,p['on'],fps)
         vis=np.where(p['state'][:,[11,12,23,24]]<2,1.,.05);q=p['px'][:,[11,12,23,24]];Z=X[:,[11,12,23,24],2]+z[:,None];x=((q[...,0]-cx)/f*Z-X[:,[11,12,23,24],0])*vis;y=((q[...,1]-cy)/f*Z-X[:,[11,12,23,24],1])*vis
         c=np.stack([x.sum(1)/vis.sum(1),y.sum(1)/vis.sum(1),z],1);J=X+c[:,None]   # joints in camera space
         Yw=h-(J[...,1]*ct+J[...,2]*sn);Zw=J[...,2]*ct-J[...,1]*sn;p['world']=np.stack([J[...,0],Yw,-Zw],-1);p['scale']=float(s[k]*p['k']);p['metres']=float(1.70*s[k]);p['cam']=J

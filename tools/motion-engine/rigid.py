@@ -58,6 +58,27 @@ def sure(cf,out,px,size,fps,keep,nw):
     for p,c1 in((25,27),(26,28),(27,29),(27,31),(28,30),(28,32),(13,15),(14,16),(15,17),(15,19),(15,21),(16,18),(16,20),(16,22)):
         if c1>28 or 16<c1<23:ok[:,c1]&=ok[:,p]   # a foot or hand is only seen when its ankle or wrist is
     return ok,twin
+def ang(a,b):return np.degrees(np.arccos(np.clip((a*b).sum(-1),-1,1)))
+def believe(loc,good,c,fps):
+    """Readings no limb could make, taken out before the gaps are filled. A bone that swings away and is back within a tenth of a second did not move;
+    and the last or first moments before a limb goes out of sight often belong to something else."""
+    good=good.copy();T=len(good);most=max(1,int(round(.1*fps)))
+    for n in range(1,most+1):
+        for t in range(1,T-n):
+            if not(good[t-1] and good[t+n] and good[t:t+n].all()):continue
+            back=ang(loc[t-1],loc[t+n]);out=ang(loc[t:t+n],loc[t-1]).min();o2=ang(loc[t:t+n],loc[t+n]).min()
+            if min(out,o2)>22 and back<.45*min(out,o2):good[t:t+n]=False
+    for a,b in runs(good):
+        for side in(0,1):
+            if (a==0 and side==0) or (b==T and side==1) or b-a<6:continue
+            I=range(a,b) if side==0 else range(b-1,a-1,-1);I=list(I)[:min(most+1,(b-a)//2)+3];cut=0
+            for k in range(min(most+1,(b-a)//2)):
+                q=I[k+1:k+3]
+                if len(q)<2:break
+                step=ang(loc[I[k]],loc[q[0]]);nx=ang(loc[q[0]],loc[q[1]])
+                if step>16 and step>2.2*nx+6 and c[I[k]]<.97:cut=k+1
+            for k in range(cut):good[I[k]]=False
+    return good
 def frames(nw,fps,legs):
     """The body the limb hangs from: turns with the hips (or shoulders). Legs of someone standing keep to the vertical; someone falling takes them along."""
     up=u((nw[:,11]+nw[:,12]-nw[:,23]-nw[:,24])/2)
@@ -93,7 +114,7 @@ def connect(px,nw,cf,size,W,H,fps,raw=None,keep=None):
     faint=soft(cf*~off(R)*~twin,.5*fps);tilt=np.degrees(np.arccos(np.clip(-u((nw[:,11]+nw[:,12]-nw[:,23]-nw[:,24])/2)[:,1],-1,1)));down=soft(np.clip((tilt-55)/15,0,1),.2*fps)
     for p,c in BONES:
         F=LG if p in(23,24,25,26,27,28) else AR;d=u(nw[:,c]-nw[:,p]);loc=np.einsum('tij,tj->ti',F,d)
-        good=ok[:,c]&(ok[:,p]|(p in(11,12,23,24)));new=loc.copy()
+        good=ok[:,c]&(ok[:,p]|(p in(11,12,23,24)));good=believe(loc,good,cf[:,c],fps);new=loc.copy();lead=max(2,int(round(.14*fps)))
         if not good.any():   # never seen in this clip: one resting angle, no made-up motion
             w=cf[:,c]+.02;new[:]=u((loc*w[:,None]).sum(0)[None])[0]
         else:
@@ -112,6 +133,10 @@ def connect(px,nw,cf,size,W,H,fps,raw=None,keep=None):
                 for (t0,x0),(t1,x1) in zip(stops,stops[1:]):
                     for t in range(max(a,t0),min(b,t1+1)):
                         x=(t-t0)/(t1-t0) if t1-t0<=short else np.clip(1-(t1-t)/(ease+1),0,1);new[t]=turn(x0,x1,x*x*(3-2*x))
+                # leave from where it really was and arrive where it really is, instead of jumping to the average
+                for t in range(a,b):
+                    if a>0 and t-a<lead:x=(t-a+1)/(lead+1);new[t]=turn(loc[a-1],new[t],x*x*(3-2*x))
+                    if b<T and b-1-t<lead:x=(b-t)/(lead+1);new[t]=turn(loc[b],new[t],x*x*(3-2*x))
         v=np.einsum('tji,tj->ti',F,new)
         if (down>.01).any():   # on the ground: an arm or leg nobody sees rests, it is not held up in the air
             k_=down*~good;q=PARENT.get(p)
