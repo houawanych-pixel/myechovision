@@ -184,6 +184,12 @@ def react(B,t,way,fps):
     for k in('head','chest','hips'):
         x=soft(B.at(k),.07*fps);v=np.gradient(x,axis=0)*fps;r=max(r,float(((v[t:min(T,t+n+1)]@way).max())-(v[max(0,t-n):t+1]@way).mean()))
     return r
+def across(A,B,limb,k):
+    """The mirror rule. Two people face each other, so a strike with the right hand, foot or knee comes in on the target's left side, and the other way round.
+    Returns how far (m) the strike is on the side it should be on (minus: past the middle, on the other side), that side's direction, and whether the target faces the striker."""
+    f=np.array([1,0,1.]);lu,ru,lh,rh=[B.at(n)[k] for n in('leftUpperArm','rightUpperArm','leftUpperLeg','rightUpperLeg')];s=((lu+lh)-(ru+rh))*f;s/=np.linalg.norm(s)+1e-9
+    to=(A.at('hips')[k]-B.at('hips')[k])*f;to/=np.linalg.norm(to)+1e-9;face=np.cross(s,[0,1,0])@to;s=s if limb.startswith('right') else -s
+    return float((A.at(tip_of(limb)[0])[k]-(lu+ru+lh+rh)/4)@s),s,bool(face>.55)
 def judge(BD,P,cam,fps):
     """Look at the 3D as the picture alone gives it, before anything is moved, and say how sure each hit is.
     Checked against fights with known answers: true touches measure under about 20 cm here, true misses mostly over 30 cm."""
@@ -195,23 +201,51 @@ def judge(BD,P,cam,fps):
         g=np.minimum.reduce([q[1] for q in G if q[0] in PARTS.get(e['part'],(e['part'],))]);k=int(w[g[w].argmin()]);p=A.at(tip_of(e['limb'])[0]);v=p[k]-p[max(0,k-n)];l=np.linalg.norm(v);way=v/l if l>1e-3 else np.array([0,0,1.])
         e['t3']=k;e['gap0']=float(g[k]);e['way']=[round(float(x),3) for x in way];e['speed3']=round(float(np.linalg.norm(p[k]-p[max(0,k-n)])/n*fps),2);e['react']=round(react(B,k,way,fps),2)
         seen=float(np.mean([P[e['a']]['state'][k][j]==0 for j in(LIMB[e['limb']][4] if e['limb'] in LIMB else KNEE[e['limb']][3])]));hid=seen<.6;c=e['gap0']-(.03 if e['react']>.9 else 0)
+        x,_,front=across(A,B,e['limb'],k);e['front']=front;wide=.15 if 'hand' in e['limb'] else .25
+        if front:
+            nm=e['part'].split();want='left' if e['limb'].startswith('right') else 'right'
+            if len(nm)==2 and nm[0]!=want:   # the arm or leg on the side the strike comes from, if it is about as near
+                o=min(q[1][k] for q in G if q[0]==want+' '+nm[1])
+                J={'thigh':25,'shin':27,'arm':13,'forearm':15}[nm[1]];S_=P[e['b']]['state'][k];lr=lambda s:S_[J+(s=='right')]==0
+                if o<g[k]+(.2 if lr(want) and not lr(nm[0]) else .1):   # a limb that is seen beats one that is only guessed
+                    pass
+                else:want=None
+                if want:e['part']=want+' '+nm[1];e['gap0']=float(max(o,0) if o>g[k] else o);c+=max(0,o-g[k])*.5
+            if x<-wide:c+=.08   # far over on the wrong side: less sure
         c=max(c,e['d2'])   # nothing is nearer in 3D than it already looks in the picture
         e['sure']='confirmed' if c<.05 and not hid else 'probable' if c<.11 else 'uncertain' if c<.28 else 'miss';e['ok']=e['sure'] in('confirmed','probable');E.append(e)
     # a kick that lands is one hit, not also a hit by the hand it brushes past
     leg=lambda e:e['limb'].split()[0]
     return [e for e in E if not ('hand' in e['limb'] and e['part'].split()[-1] in('shin','thigh') and any(k is not e and 'hand' not in k['limb'] and k['a']==e['b'] and k['b']==e['a'] and k['sure']!='miss' and leg(k)==e['part'].split()[0] and abs(k['t3']-e['t3'])<=.3*fps for k in E))]
+ANKLE=.095
+def ground(b,fps):
+    """Feet belong on the floor: nobody sinks into it, and a foot that stands still stands on it."""
+    T=len(b.P)-1;f=[b.at('leftFoot')[:,1],b.at('rightFoot')[:,1]];low=np.minimum(*f);r=max(2,int(.12*fps))
+    up=np.maximum(ANKLE-.01-low,0);g=np.pad(up,r,mode='edge');up=np.maximum(soft(np.array([g[t:t+2*r+1].max() for t in range(T)]),.1*fps),up);d=np.zeros((T,3));d[:,1]=up;b.shift(d);ez=max(2,int(.12*fps))
+    for s,pl in zip(('left foot','right foot'),getattr(b,'plant',None) or ()):
+        y=b.at(LIMB[s][2])[:,1].copy();w=soft(np.asarray(pl)[:T].astype(float),ez/2);m=np.clip((ANKLE-y)*w,-.07,.07)
+        for t in np.where(np.abs(m)>.004)[0]:b.reach(s,t,np.array([0,m[t],0.]))
+def steps(b,fps):
+    """Footprints: every time a foot stands still, where, which way it points, and from when to when."""
+    o=[]
+    for s,pl in zip(('left','right'),getattr(b,'plant',None) or ()):
+        X=b.at(s+'Foot');toe=b.at(s+'ToeBase') if s+'ToeBase' in b.ix else b.at(s+'Toes') if s+'Toes' in b.ix else None
+        for x,y in runs(np.asarray(pl)[:len(X)]):
+            if y-x<max(3,.1*fps):continue
+            v=np.median(toe[x:y]-X[x:y],0) if toe is not None else np.array([0,0,1.]);o.append(dict(foot=s,t0=int(x),t1=int(y)-1,at=[round(float(q),3) for q in np.median(X[x:y],0)],to=round(float(np.degrees(np.arctan2(v[0],v[2]))),0)))
+    return sorted(o,key=lambda q:q['t0'])
 def meet(BD,P,cam,fps):
     """Bring real hits together and stop bodies from going through each other. The picture decides what is a hit; nothing is pulled together to make one."""
     E=judge(BD,P,cam,fps) if len(BD)>1 else [];T=len(BD[0].P)-1;z=np.array([0,0,1.])
     for e in E:
         # how much nearer in depth would make them touch
         A,B,k=BD[e['a']],BD[e['b']],e['t3'];p=A.at(tip_of(e['limb'])[0])[k];best=0;cur=e['gap0']
-        if e['ok'] and cur>.01:
+        if e['ok']:
             S=[(B.at(a)[k:k+1],B.at(b)[k:k+1],w) for a,b,w,nm in SEG if nm in PARTS.get(e['part'],(e['part'],))]
-            for d in sorted(np.linspace(-.16,.16,33),key=abs):
-                r=min(np.linalg.norm(near((p+z*d)[None],a,b)[0]-p-z*d)-w-tip_of(e['limb'])[1] for a,b,w in S)
-                if r<cur-.004:cur,best=r,d
-                if cur<.01:break
+            x,sd,_=across(A,B,e['limb'],k);sd=sd@z if e['front'] and x>-.3 else 0;low=9
+            for d in np.linspace(-.16,.16,33):
+                r=min(np.linalg.norm(near((p+z*d)[None],a,b)[0]-p-z*d)-w-tip_of(e['limb'])[1] for a,b,w in S);q=max(r,0)+.8*max(0,.05-x-sd*d)*(abs(sd)>.4)+.12*abs(d)
+                if q<low:low,best=q,d
         e['dz']=float(best)
     # a small, short correction of the distance between two people around each real hit, shared by both
     for i in range(len(BD)):
@@ -227,6 +261,7 @@ def meet(BD,P,cam,fps):
                 if w.max()<=0:continue
                 o=o*[1,0,1];l=np.linalg.norm(o,axis=1);sep=(BD[i].at('hips')-BD[j].at('hips'))*[1,0,1];o=np.where(l[:,None]>.3,o,sep);s=(o*sep).sum(1)<0;o[s]=sep[s];o=o/(np.linalg.norm(o,axis=1,keepdims=True)+1e-9)
                 r=max(2,int(.2*fps));f=np.pad(w,r,mode='edge');f=np.array([f[t:t+2*r+1].max() for t in range(T)]);d=soft(o,.5*fps)*soft(np.minimum(f,.22),.45*fps)[:,None]*.8;BD[i].shift(.5*d);BD[j].shift(-.5*d)
+    for b in BD:ground(b,fps)
     # feet that stood still before everyone was moved into place stand still again
     ez=max(2,int(.17*fps))
     for b in BD:
