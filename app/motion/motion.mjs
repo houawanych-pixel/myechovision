@@ -11,8 +11,8 @@ import { inspect, label, ROLES, NEED, SIDES } from './rig.mjs?v=1';
 import { Bones, TINT } from './skeleton.mjs?v=1';
 import { saved, remember, toProfile, check } from './profiles.mjs?v=1';
 import * as OV from './overlay.mjs?v=2';
-import { loadPose } from './pose.mjs?v=3';
-import { People } from './people.mjs?v=3';
+import { loadPose } from './pose.mjs?v=4';
+import { People } from './people.mjs?v=4';
 import { FightTracker } from './fight.mjs?v=2';
 const $ = i => document.getElementById(i), COL = ['#ff4b4b', '#3d8bff', '#35c26b', '#f0b429'], NAME = ['Red', 'Blue', 'Green', 'Yellow'], MOST = 4, HANDSTEP = 4, four = v => [0, 1, 2, 3].map(() => v), FPS = 30, MAXS = 20;
 const CHARS = [['man', 'Mannequin', 'assets/rigs/mannequin-man.glb'], ['woman', 'Woman mannequin', 'assets/rigs/mannequin-woman.glb'], ['stick', 'Stick figure'], ['hova', 'Hova', 'assets/rigs/hova.glb'], ['judy', 'Judy', 'assets/rigs/judy.glb'], ['tack', 'Tack', 'assets/rigs/tack.glb']];
@@ -63,7 +63,7 @@ $('c').onpointermove = e => { if (drag) { [drag[2], drag[3]] = pt(e); draw() } }
 let tracker = null, worker = null, jobs = new Map(), jid = 0;
 const script = src => new Promise((r, j) => { const s = document.createElement('script'); s.src = src; s.onload = r; s.onerror = () => j(Error('The tracker could not be downloaded. Check your connection.')); document.head.append(s) });
 async function getTracker() { if (tracker) return tracker; if (!window.Holistic) await script('vendor/holistic/holistic.js'); const h = new window.Holistic({ locateFile: f => 'vendor/holistic/' + f }); h.setOptions({ modelComplexity: 1, smoothLandmarks: false, minDetectionConfidence: .5, minTrackingConfidence: .5 }); await h.initialize(); return tracker = h }
-function getWorker() { if (worker) return worker; worker = new Worker(new URL('worker.js?v=10', import.meta.url), { type: 'module' }); worker.onmessage = e => { const d = e.data; if (d.fail) { jobs.forEach(j => j.no(Error('The motion engine could not start: ' + d.fail))); jobs.clear(); worker = null; return } const j = jobs.get(d.id); if (!j) return; jobs.delete(d.id); d.error ? j.no(Error(d.error)) : j.ok(JSON.parse(d.result)) }; worker.onerror = e => { jobs.forEach(j => j.no(Error('The motion engine stopped: ' + (e.message || 'out of memory')))); jobs.clear(); worker = null }; return worker }
+function getWorker() { if (worker) return worker; worker = new Worker(new URL('worker.js?v=11', import.meta.url), { type: 'module' }); worker.onmessage = e => { const d = e.data; if (d.fail) { jobs.forEach(j => j.no(Error('The motion engine could not start: ' + d.fail))); jobs.clear(); worker = null; return } const j = jobs.get(d.id); if (!j) return; jobs.delete(d.id); d.error ? j.no(Error(d.error)) : j.ok(JSON.parse(d.result)) }; worker.onerror = e => { jobs.forEach(j => j.no(Error('The motion engine stopped: ' + (e.message || 'out of memory')))); jobs.clear(); worker = null }; return worker }
 const solve = o => new Promise((ok, no) => { const id = ++jid; jobs.set(id, { ok, no }); getWorker().postMessage({ id, text: JSON.stringify(o) }) });
 $('cancel').onclick = () => { run++; show(3); fit() };
 $('go').onclick = async () => {
@@ -96,14 +96,14 @@ $('go').onclick = async () => {
       const left = (performance.now() - t0) / (i + 1) * (n - i - 1) / 1e3; $('pb').style.width = 2 + (i + 1) / n * 86 + '%'; $('wt').textContent = `Frame ${i + 1} of ${n}${i > 8 ? `, about ${left > 90 ? Math.round(left / 60) + ' minutes' : Math.max(1, Math.round(left)) + ' seconds'} left` : ''}`;
     }
     $('wt').textContent = 'Building the motion, pinning the feet and working out who stands where.'; $('pb').style.width = '92%';
-    let res = []; if (fine) { const g = await solve({ w: W, h: H, fps: FPS, slow, people: out.map((L, k) => ({ looks: L.map(slim), hands: spread(handF[k], L, W, H) })) }); if (me !== run) return; res = g.people; scene = g; for (const [t, a, b] of g.swaps || []) for (const L of [out, handF]) for (let i = t; i < L[a].length; i++) [L[a][i], L[b][i]] = [L[b][i], L[a][i]] } else { scene = null; for (const frames of out) { const r = await solve({ w: W, h: H, fps: FPS, slow, frames: frames.map(f => f && { ...f, px: undefined }) }); if (me !== run) return; res.push(r) } }
+    let res = []; if (fine) { const g = await solve({ w: W, h: H, fps: FPS, slow, people: out.map((L, k) => ({ looks: L.map(slim), outline: lines(L), hands: spread(handF[k], L, W, H) })) }); if (me !== run) return; res = g.people; scene = g; for (const [t, a, b] of g.swaps || []) for (const L of [out, handF]) for (let i = t; i < L[a].length; i++) [L[a][i], L[b][i]] = [L[b][i], L[a][i]] } else { scene = null; for (const frames of out) { const r = await solve({ w: W, h: H, fps: FPS, slow, frames: frames.map(f => f && { ...f, px: undefined }) }); if (me !== run) return; res.push(r) } }
     if (!res.some(r => r.pos)) throw Error('Nobody was found in that box. Draw it closer around the whole body, or pick a clearer part of the clip.');
     session = fine ? { looks: out.map(L => L.map(slim)), handF, W, H, slow } : null; edits = []; closeFix(); $('fixb').hidden = !fine;
     res.forEach((r, k) => { r.fine = fine; r.px = fine ? r.px || [] : out[k].map(f => f?.px); r.start = 0; if (r.pos) r.hands = Object.fromEntries(SIDES.map(s => [s, handTrack(fine ? handF[k] : out[k], s, W, H, r.fps, fine ? HANDSTEP : 1)])) }); if (!fine && res.filter(r => r.pos).length > 1) place(res.filter(r => r.pos), W); people = res; cur = res.findIndex(r => r.pos); clipTime = [a, b]; const rv = $('rv'); rv.src = url; $('ov').width = Math.min(720, W); $('ov').height = $('ov').width * H / W; $('clip').style.aspectRatio = W + '/' + H; show(5); open3D(); resetHelpers(); whoRow(); handRow(); look(); T = 0; clearSticks(); camAt = 'free'; holders.forEach(g => g.clear()); built = four(null); eye = null; await Promise.all(res.map((r, k) => r.pos && wear(k, char[k])));
   } catch (e) { if (me === run) { show(3); fit(); fail(e.message || 'Something went wrong. Try again.') } } finally { lock?.release?.() }
 };
 
-const slim = L => L.map(q => ({ px: q.px.map((p, i) => [+p[0].toFixed(1), +p[1].toFixed(1), +q.vis[i].toFixed(3)]), world: q.world.map(p => p.map(v => +v.toFixed(4))) }));
+const slim = L => Object.assign(L.map(q => ({ px: q.px.map((p, i) => [+p[0].toFixed(1), +p[1].toFixed(1), +q.vis[i].toFixed(3)]), world: q.world.map(p => p.map(v => +v.toFixed(4))) })), { outline: L.outline }), lines = L => L.map(l => l.outline || null);
 // a close-up of one person for the hand tracker
 const near = document.createElement('canvas');
 async function fingers(src, p, size, W, H, once) {
@@ -325,7 +325,7 @@ const letgo = keep => () => { if (!held) return; const h = held; held = null; if
 $('fgo').onclick = async () => {
   const me = run, S0 = session, b = $('fgo'), was = b.textContent; b.disabled = true; b.textContent = 'Rebuilding'; fail(); try {
     const L = S0.looks.map(l => [...l]), F = S0.handF.map(l => [...l]), n = L[0].length; for (const e of edits) if (e.people) for (let i = e.f; i < n; i++) { [L[e.k][i], L[e.o][i]] = [L[e.o][i], L[e.k][i]];[F[e.k][i], F[e.o][i]] = [F[e.o][i], F[e.k][i]] }
-    tellFix('Rebuilding.'); const g = await solve({ w: S0.W, h: S0.H, fps: FPS, slow: S0.slow, settled: true, people: L.map((l, k) => { const mine = edits.filter(e => e.k === k); return { looks: l, hands: spread(F[k], l, S0.W, S0.H), fix: { pins: mine.filter(e => e.pin).map(({ f, j, at }) => ({ f, j, at })), swaps: mine.filter(e => e.swap).map(e => ({ part: e.swap, from: e.f, to: n - 1 })) } } }) }); if (me !== run) return; const res = g.people;
+    tellFix('Rebuilding.'); const g = await solve({ w: S0.W, h: S0.H, fps: FPS, slow: S0.slow, settled: true, people: L.map((l, k) => { const mine = edits.filter(e => e.k === k); return { looks: l, outline: lines(l), hands: spread(F[k], l, S0.W, S0.H), fix: { pins: mine.filter(e => e.pin).map(({ f, j, at }) => ({ f, j, at })), swaps: mine.filter(e => e.swap).map(e => ({ part: e.swap, from: e.f, to: n - 1 })) } } }) }); if (me !== run) return; const res = g.people;
     if (res.some((r, k) => !r.pos && people[k].pos)) throw Error('That change left too little to work with. Undo it and try again.'); res.forEach((r, k) => { r.fine = true; r.start = 0; r.px ||= []; if (r.pos) r.hands = Object.fromEntries(SIDES.map(s => [s, handTrack(F[k], s, S0.W, S0.H, r.fps, HANDSTEP)])) });
     scene = g; people = res; resetHelpers(); clearSticks(); const f = fnow(); await Promise.all(res.map((r, k) => r.pos && wear(k, char[k]))); look(); fset(f); tellFix('Rebuilt. Press Close to see it on the character, or fix another frame.');
   } catch (e) { if (me === run) fail(e.message) } finally { b.disabled = false; b.textContent = was }

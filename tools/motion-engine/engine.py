@@ -4,7 +4,7 @@ import json
 import numpy as np
 import legs
 from refine import refine
-import choose,rigid,space
+import choose,rigid,space,outline
 from mocapy.detect.mediapipe_detect import Detector
 import mocapy.solve.head as head
 from mocapy.pipeline import landmarks_to_bvh
@@ -122,11 +122,14 @@ def many(d,W,H,fps):
     if sum(bool(f) for f in L)<4:return None
     px,wo,cf,miss,size=choose.path(L,W,H);raw0=px;fix=d.get('fix') or {}
     mm=np.median(np.linalg.norm((wo[:,11]+wo[:,12]-wo[:,23]-wo[:,24])/2,axis=1))/(size/3.4)
+    wo=choose.turning(L,px,wo,cf,size,fps)
     px,wo,cf=choose.nodrop(px.copy(),wo.copy(),cf.copy(),size,fps)
     if fix:px,wo,cf=by_hand(fix,px,wo,cf,mm,fps)
     nx,nw,state=choose.steady(px,wo,cf,size,W,H,fps);keep=np.zeros((len(px),33),bool)
     for q in fix.get('pins') or []:keep[max(0,int(q['f'])-1):int(q['f'])+2,int(q['j'])]=True
     nx,nw,state,_=rigid.connect(nx,nw,cf,size,W,H,fps,px,keep)
+    if d.get('outline') and any(m is not None for m in d['outline']):
+        nx,nw,_=outline.follow(nx,nw,state,cf,size,W,H,fps,d['outline'],d.get('around') or ());off=(nx[...,0]<0)|(nx[...,0]>W)|(nx[...,1]<0)|(nx[...,1]>H);state=np.where((state>0)&off,2,np.where((state==2)&~off,1,state))
     if fix.get('pins'):   # smoothing must not water down what was set by hand
         nx,nw,_=pull(fix,nx,nw,cf,mm,max(2,int(fps*.1)))
         for q in fix['pins']:
@@ -174,6 +177,8 @@ def one(d,got_=None,room=None,metres=1.7,raw_=False):
     R=level(F);hd=None
     if M is not None:
         w=M['world'];rx=choose.u(w[:,7]-w[:,8]);rf=choose.u(w[:,0]-(w[:,7]+w[:,8])/2);x,z=choose.face(w,M['conf'],fps);x,z,M['headheld']=rigid.head(x,z,rx,rf,M['steady'],M['state'],fps);hd=[(v@R.T)*[1,-1,-1] for v in(x,z)]
+    import mocapy.pipeline as mp_
+    mp_._TORSO_EURO_CENTER,mp_._TORSO_EURO_SPINE=((30.,20.,30.),)*2 if M is not None else ((1.,1.5,1.),(1.2,1.5,1.))   # a finished clip is steadied already: the live filter would only make the hips late
     aim=(aim@R.T)*[1,-1,-1];fr=[None if f is None else [dict(zip('xyz',q)) for q in f[0]@R.T] for f in F];px=[None if f is None else [[q[0]*W,q[1]*H,q[2]*W] for q in f[1]] for f in F]
     for f,p in zip(F,px):
         if f is not None:   # head direction: nose and eye corners from the 3D points, steadier side-on than picture depth
@@ -192,10 +197,10 @@ def together(d):
     W,H=d['w'],d['h'];fps=d['fps']*d['slow'];Q=[];sw=[] if d.get('settled') or len(d['people'])<2 else choose.untangle([p['looks'] for p in d['people']],fps)
     for t,a,b in sw:
         A,B=d['people'][a],d['people'][b]
-        for k in('looks','hands'):
+        for k in('looks','hands','outline'):
             if A.get(k) and B.get(k):A[k],B[k]=A[k][:t]+B[k][t:],B[k][:t]+A[k][t:]
     for p in d['people']:
-        g=many(dict(p,w=W,h=H),W,H,fps);Q.append(g)
+        g=many(dict(p,w=W,h=H,around=[o['outline'] for o in d['people'] if o is not p and o.get('outline')]),W,H,fps);Q.append(g)
     live=[i for i,g in enumerate(Q) if g is not None and int((~g[1]['miss']).sum())>=4];out=[dict(tracked=0,total=len(p['looks'])) for p in d['people']]
     if not live:return dict(people=out,swaps=sw)
     P=[dict(px=Q[i][1]['px'],Q=Q[i][1]['steady'],state=Q[i][1]['state'],size=Q[i][1]['size']) for i in live];cam=space.room(P,W,H,fps,d.get('fov') or 48.)

@@ -3,6 +3,8 @@
 import { FightTracker, CORE, mean, reach, bounds } from './fight.mjs?v=2';
 const BODY = [11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28], T4 = [11, 12, 23, 24], clamp = (v, a, b) => Math.min(b, Math.max(a, v)), dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]), avg = (v, ix) => ix.reduce((s, i) => s + v[i], 0) / ix.length, near2 = (p, q, ix) => ix.reduce((s, i) => s + dist(p[i], q[i]), 0) / ix.length, med = a => { a = [...a].sort((x, y) => x - y); const n = a.length; return n % 2 ? a[n >> 1] : (a[n / 2 - 1] + a[n / 2]) / 2 };
 const lean = p => { const x = (p[11][0] + p[12][0] - p[23][0] - p[24][0]) / 2, y = (p[11][1] + p[12][1] - p[23][1] - p[24][1]) / 2; return Math.atan2(x, -y) * 180 / Math.PI }, hips = p => mean(p, [23, 24]);
+// all looks of one person together: the outline of the body in this frame, one bit per point
+const outline = L => { const n = L[0].mask.length, b = new Uint8Array(Math.ceil(n / 8)); for (let i = 0; i < n; i++) { let s = 0, c = 0; for (const q of L) if (q.mask[i] >= 0) { s += q.mask[i]; c++ } if (s > .5 * Math.max(c, 1)) b[i >> 3] |= 128 >> (i & 7) } for (const q of L) delete q.mask; let t = ''; for (const x of b) t += String.fromCharCode(x); return btoa(t) };
 // legs of p (0 left, 1 right) that lie on a leg of the other person
 export function stolen(p, o, z) { const r = []; [[25, 27], [26, 28]].forEach(([k, a], i) => { for (const [K, A] of [[25, 27], [26, 28]]) { const u = [p[a][0] - p[k][0], p[a][1] - p[k][1]], v = [o[A][0] - o[K][0], o[A][1] - o[K][1]], c = (u[0] * v[0] + u[1] * v[1]) / (Math.hypot(...u) * Math.hypot(...v) + 1e-6); if (dist(p[a], o[A]) < .07 * z && dist(p[k], o[K]) < .2 * z && c > .8) { r.push(i); break } } }); return r }
 const low = L => L.reduce((a, b) => b.cost < a.cost ? b : a), pick = L => L.reduce((a, b) => b.cost - .5 * avg(b.vis, BODY) < a.cost - .5 * avg(a.vis, BODY) ? b : a), apart2 = p => dist(p[27], p[28]);
@@ -74,6 +76,7 @@ export class People extends FightTracker {
       const h = hips(p), g = [27, 28].map(j => [p[j][0] - h[0], p[j][1] - h[1]]); f.leg ||= g; f.down = Math.abs(lean(p)) > 50 || Math.max(g[0][1], g[1][1]) < .28 * f.size && avg(q.vis, T4) > .5 ? 25 : Math.max(0, f.down - 1); f.leg = f.leg.map((o, i) => q.vis[27 + i] > .5 ? g[i] : o); f.last = mean(p, T4); f.weak = avg(q.vis, T4) < .6 || q.cost > .5; const R = z / f.size; if (R > .72 && R < 1.4 && avg(q.vis, T4) > .5) f.home = [...f.home, [...h, f.size]].slice(-12);
       if (!f.look || !F.some((_, j) => j !== k && touch(k, j))) { const L = this.lookOf(p), t = f.n > 12 ? .06 : .3; f.look = f.look ? L.map((q, i) => !q ? f.look[i] : !f.look[i] ? q : q.map((x, j) => x * t + f.look[i][j] * (1 - t))) : L }
     });
+    for (const L of out) if (L.length) L.outline = outline(L);
     return out;
   }
 }

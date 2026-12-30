@@ -45,6 +45,9 @@ class Pose {
     const back = (a, b, ts) => { let n = 0, h = 0; for (const t of ts) { const m = (p, k) => p[a][k] * (1 - t) + p[b][k] * t, x = Math.trunc(m(at, 0)), y = Math.trunc(m(at, 1)), X = m(px, 0), Y = m(px, 1); if (x >= 0 && x < S && y >= 0 && y < S && X >= 0 && X < iw && Y >= 0 && Y < ih) { n++; if (M[y * S + x] > 0) h++ } } return [n, h] };
     const G = [[11, 23], [12, 24], [11, 24], [12, 23]].map(([a, b]) => back(a, b, [0, .3, .6, 1])), gn = G.reduce((s, g) => s + g[0], 0), trunk = gn > 3 ? G.reduce((s, g) => s + g[1], 0) / gn : 1;
     for (const [a, b, ...x] of [[13, 15, 17, 19, 21], [14, 16, 18, 20, 22], [25, 27, 29, 31], [26, 28, 30, 32]]) { const [n, h] = back(a, b, [0, .25, .5, .75, 1]); if (n > 2 && h / n < .4) { vis[a] *= .6; for (const j of [b, ...x]) vis[j] *= .3 } }
-    return flip ? { trunk, px: SWAP.map(i => px[i]), vis: SWAP.map(i => vis[i]), world: SWAP.map(i => world[i]), score } : { trunk, px, vis, world, score };
+    // the model's outline of the body, laid back on the film at small size (long side 160). -1: this look did not reach there
+    const g = Math.max(iw, ih) / 160, w = Math.round(iw / g), h = Math.round(ih / g), mask = new Float32Array(w * h).fill(-1);
+    for (let y = 0, o = 0; y < h; y++) for (let q = 0; q < w; q++, o++) { const X = (q + .5) * g, Y = (y + .5) * g; let u = A * X + B * Y + e; const v = f - B * X + A * Y; if (flip) u = S - u; if (u >= 0 && u < S && v >= 0 && v < S) mask[o] = sg(M[(v | 0) * S + (u | 0)]) }
+    return flip ? { mask, trunk, px: SWAP.map(i => px[i]), vis: SWAP.map(i => vis[i]), world: SWAP.map(i => world[i]), score } : { mask, trunk, px, vis, world, score };
   }
 }

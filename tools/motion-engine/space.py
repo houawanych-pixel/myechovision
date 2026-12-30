@@ -135,10 +135,12 @@ class Body:
             else:s.G[rows,i]=s.G[rows,p]@r;s.P[rows,i]=s.P[rows,p]+np.einsum('tij,j->ti',s.G[rows,p],o)
     def at(s,name):return s.P[1:,s.ix[name]]*s.u
     def shift(s,d):s.M[1:,:3]+=d/s.u;s.P[1:]+=d[:,None]/s.u
-    def reach(s,limb,t,d):
+    def reach(s,limb,t,d,up=0.):
         """Move a hand or foot by d metres in frame t; elbow or knee gives, bone lengths stay, the hand or foot keeps its angle."""
         a,b,c=[s.ix[x] for x in LIMB[limb][:3]];t=t+1;A,B,C=s.P[t,a],s.P[t,b],s.P[t,c];g=C+d/s.u;l1,l2=np.linalg.norm(B-A),np.linalg.norm(C-B);v=g-A;D=np.clip(np.linalg.norm(v),abs(l1-l2)*1.05,(l1+l2)*.998);u=v/(np.linalg.norm(v)+1e-9)
         po=(B-A)-u*((B-A)@u);n=np.linalg.norm(po)
+        if up>0:   # lying on the back: knees point at the ceiling, never into the floor
+            y=np.array([0,1.,0])-u*u[1];po=po/(n+1e-9)*(1-up)+y*(up+.0);po-=u*(po@u);n=np.linalg.norm(po)
         if n<1e-3*l1:return
         x=(l1*l1-l2*l2+D*D)/(2*D);nb=A+u*x+po/n*np.sqrt(max(0,l1*l1-x*x));nc=A+u*D;Ga=s.b(B-A,nb-A)@s.G[t,a];Gb=s.b(C-B,nc-nb)@s.G[t,b];Gc=s.G[t,c]
         for i,R in((a,s.G[t,s.J[a][1]].T@Ga),(b,Ga.T@Gb),(c,Gb.T@Gc)):
@@ -235,8 +237,24 @@ def judge(BD,P,cam,fps):
 ANKLE=.095
 def ground(b,fps):
     """Feet belong on the floor: nobody sinks into it, and a foot that stands still stands on it."""
-    T=len(b.P)-1;f=[b.at('leftFoot')[:,1],b.at('rightFoot')[:,1]];low=np.minimum(*f);r=max(2,int(.12*fps))
-    up=np.maximum(ANKLE-.01-low,0);g=np.pad(up,r,mode='edge');up=np.maximum(soft(np.array([g[t:t+2*r+1].max() for t in range(T)]),.1*fps),up);d=np.zeros((T,3));d[:,1]=up;b.shift(d);ez=max(2,int(.12*fps))
+    T=len(b.P)-1;v=b.at('chest')-b.at('hips');lie=soft(np.clip((np.degrees(np.arccos(np.clip(v[:,1]/(np.linalg.norm(v,axis=1)+1e-9),-1,1)))-58)/14,0,1),.15*fps)
+    if lie.max()>.3:   # flat means flat: hips and chest at one height, no bridge
+        w=lie*np.clip((.35-v[:,1]/(np.linalg.norm(v,axis=1)+1e-9))/.1,0,1);w=soft(w,.1*fps);root=next(i for i,j in enumerate(b.J) if j[1]<0);q=b.col[root]+3
+        for t in np.where(w>.02)[0]:
+            g=v[t].copy();g[1]=g[1]*(1-w[t])+.02*w[t];b.M[t+1,q:q+3]=b.e(b.b(v[t],g)@b.G[t+1,root])
+        b.fk()
+    if lie.max()>.3:   # a body on the ground rests on its back and hips, and its feet lie on the floor
+        low=np.minimum.reduce([b.at('hips')[:,1]-.11,b.at('chest')[:,1]-.13,b.at('head')[:,1]-.1]);d=np.zeros((T,3));d[:,1]=-soft(low,.12*fps)*lie;b.shift(d)
+        for x,y_ in runs(lie>.85):   # lying still: the body stays where it came down
+            h=b.at('hips')[:,[0,2]];i0=min(y_-1,x+int(.15*fps));spot=np.median(h[i0:min(y_,i0+max(3,int(.2*fps)))],0);e=np.zeros((T,3));k=np.zeros(T);k[x:y_]=1;k[i0:y_]=1
+            if y_>=T-1:k[y_:]=1
+            k=soft(k,.25*fps);e[:,[0,2]]=(spot-h)*k[:,None];b.shift(e)
+        for s in('left foot','right foot'):
+            y=b.at(LIMB[s][2])[:,1].copy();m=np.clip(np.clip(y,.06,.1)-y,-.6,.6)*lie
+            kn_=b.at(LIMB[s][1])[:,1];need=soft(np.clip((.16-kn_)/.1,0,1),.1*fps)*lie*.8
+            for t in np.where((np.abs(m)>.004)|(need>.02))[0]:b.reach(s,t,np.array([0,m[t],0.]),float(need[t]))
+    f=[b.at('leftFoot')[:,1],b.at('rightFoot')[:,1]];low=np.minimum(*f);r=max(2,int(.12*fps))
+    up=np.maximum(ANKLE-.01-low,0)*(1-lie);g=np.pad(up,r,mode='edge');up=np.maximum(soft(np.array([g[t:t+2*r+1].max() for t in range(T)]),.1*fps),up);d=np.zeros((T,3));d[:,1]=up;b.shift(d);ez=max(2,int(.12*fps))
     for s,pl in zip(('left foot','right foot'),getattr(b,'plant',None) or ()):
         y=b.at(LIMB[s][2])[:,1].copy();w=soft(np.asarray(pl)[:T].astype(float),ez/2);m=np.clip((ANKLE-y)*w,-.07,.07)
         for t in np.where(np.abs(m)>.004)[0]:b.reach(s,t,np.array([0,m[t],0.]))

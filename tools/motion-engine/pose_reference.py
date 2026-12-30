@@ -34,4 +34,6 @@ class Pose:
         I=cv2.invertAffineTransform(M);xy=p[:,:2]@I[:,:2].T+I[:,2];B=I[:,:2]*k;Q[:,:2]=Q[:,:2]@B.T
         if flip:
             SW=np.array([0,4,5,6,1,2,3,8,7,10,9,12,11,14,13,16,15,18,17,20,19,22,21,24,23,26,25,28,27,30,29,32,31,33,34,35,36,37,38]);xy,Q,v,p=xy[SW],Q[SW],v[SW],p[SW]
-        return dict(px=xy[:33],aux=xy[33:35],z=p[:33,2]/k,vis=v[:33],world=Q[:33],score=float(r[1][0,0]),trunk=float(trunk))
+        # the outline of the body, laid back on the film at small size (long side 160)
+        H_,W_=rgb.shape[:2];g=max(H_,W_)/160;X_,Y_=np.meshgrid((np.arange(round(W_/g))+.5)*g,(np.arange(round(H_/g))+.5)*g);u_=M[0,0]*X_+M[0,1]*Y_+M[0,2];v_=M[1,0]*X_+M[1,1]*Y_+M[1,2];u_=255-u_ if flip else u_;ok=(u_>=0)&(u_<256)&(v_>=0)&(v_<256);mk=np.where(ok,sg(S[np.clip(v_,0,255).astype(int),np.clip(u_,0,255).astype(int)]),-1).astype(np.float16)
+        return dict(mask=mk,px=xy[:33],aux=xy[33:35],z=p[:33,2]/k,vis=v[:33],world=Q[:33],score=float(r[1][0,0]),trunk=float(trunk))

@@ -183,8 +183,11 @@ if __name__=='__main__':
             g=json.load(open(f'../fight/{n}.json'))[0];B=[]
             for f in g:v=np.array([q[:2] for q in f.values()])*[960,720];lo=v.min(0)-60;hi=v.max(0)+40;B.append([*lo,*(hi-lo)])
             G=clip(f'../fight/{n}.mp4');W,H=960,720
-        FROM=int(__import__('os').environ.get('FROM',0));t=Tracker(B,W,H,net);o=[[] for _ in B];t0=time.time();net.calls=0;m=0
+        FROM=int(__import__('os').environ.get('FROM',0));t=Tracker(B,W,H,net);o=[[] for _ in B];K=[[] for _ in B];t0=time.time();net.calls=0;m=0
         for f in G:
             m+=1
-            for k,l in enumerate(t.step(cv2.cvtColor(f,cv2.COLOR_BGR2RGB))):o[k].append([dict(q,Left=None,Right=None) for q in l])
-        pickle.dump(o,open(f'../fight/lk{n}.pkl','wb'));print(n,m,'frames',round(time.time()-t0),'s looks',round(net.calls/m/len(B),1),'lost',[sum(not x for x in q) for q in o],flush=True)
+            for k,l in enumerate(t.step(cv2.cvtColor(f,cv2.COLOR_BGR2RGB))):
+                if l:Z=np.stack([q['mask'] for q in l]).astype(np.float32);w=Z>=0;K[k].append(np.packbits((np.where(w,Z,0).sum(0)/np.maximum(w.sum(0),1))>.5))
+                else:K[k].append(None)
+                o[k].append([{**{a_:b_ for a_,b_ in q.items() if a_!='mask'},'Left':None,'Right':None} for q in l])
+        pickle.dump(o,open(f'../fight/lk{n}.pkl','wb'));pickle.dump(K,open(f'../fight/lkm{n}.pkl','wb'));print(n,m,'frames',round(time.time()-t0),'s looks',round(net.calls/m/len(B),1),'lost',[sum(not x for x in q) for q in o],flush=True)

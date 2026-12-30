@@ -56,6 +56,31 @@ def untangle(LL,fps):
         if len(best)<2:break
         _,t,a,b=best;out.append((int(t),a,b));X[[a,b],t:]=X[[b,a],t:]
     return sorted(out)
+YA=np.radians(np.arange(-180,180,5.));KICK=1.
+def turning(L,px,wo,cf,size,fps):
+    """How far hips and shoulders are turned, over the whole clip. The width they have in the picture says how far, not which way; the looks vote on which way;
+    and a body turns on, it does not jump. The average of the looks alone flattens a fast turn, as in a round kick."""
+    T=len(px);wo=wo.copy();k=np.median(np.linalg.norm((wo[:,11]+wo[:,12]-wo[:,23]-wo[:,24])/2,axis=1));ppm=size/3.4/max(k,.2);D=np.abs((YA[:,None]-YA[None]+np.pi)%(2*np.pi)-np.pi);S=(D/np.radians(15*30/fps))**2*.5;df=lambda a,b:np.abs((a-b+np.pi)%(2*np.pi)-np.pi);yaw=lambda v:np.arctan2(v[...,2],v[...,0])
+    for a,b in((23,24),(11,12)):
+        w3=np.median(np.linalg.norm(wo[:,a]-wo[:,b],axis=1))*ppm;U=np.zeros((T,len(YA)))
+        for t in range(T):
+            sep=px[t,a,0]-px[t,b,0];c=min(cf[t,a],cf[t,b]);U[t]+=c*.7*np.minimum(((w3*np.cos(YA)-sep)/(.17*w3))**2,4)
+            v=[yaw(q['world'][a]-q['world'][b]) for q in L[t] if np.linalg.norm(q['px'][[a,b],:2]-px[t,[a,b]],axis=1).max()<.09*size]+[yaw(wo[t,a]-wo[t,b])]
+            E=np.minimum((df(YA[:,None],np.array(v)[None])/np.radians(24))**2,2.5);U[t]+=.6*E.min(1)+.4*E.mean(1)
+            if a==23 and KICK:   # a leg thrown out high takes its hip along
+                for h,kn,an,sg in((23,25,27,1),(24,26,28,-1)):
+                    th=wo[t,kn]-wo[t,h];th/=np.linalg.norm(th)+1e-9;up=np.clip((.75-th[1])/.4,0,1)*min(cf[t,kn],cf[t,an])
+                    if up>0:e=wo[t,an]-wo[t,h];U[t]+=KICK*up*(1-sg*np.cos(YA-yaw(e)))
+        C=U[0].copy();B=[]
+        for t in range(1,T):x=C[None]+S;i=x.argmin(1);B.append(i);C=x.min(1)+U[t]
+        j=int(C.argmin());o=[j]
+        for i in B[::-1]:j=int(i[j]);o.append(j)
+        y=np.unwrap(YA[np.array(o[::-1])]);n=max(3,int(.1*fps)|1);y=np.convolve(np.pad(y,n//2,mode='edge'),np.ones(n)/n,'valid')
+        v=wo[:,a]-wo[:,b];d=(y-yaw(v)+np.pi)%(2*np.pi)-np.pi;m=(wo[:,a]+wo[:,b])/2;cs,sn=np.cos(d),np.sin(d);r=np.stack([cs*v[:,0]-sn*v[:,2],v[:,1],sn*v[:,0]+cs*v[:,2]],1)
+        for q,z,kids in((a,.5,range(a+2,(33 if a==23 else 23),2)),(b,-.5,range(b+2,(33 if a==23 else 23),2))):
+            mv=m+r*z-wo[:,q];wo[:,q]+=mv
+            for j in kids:wo[:,j]+=mv
+    return wo
 def path(L,W,H):
     """L[t]: list of looks (px 33x2, world 33x3, vis 33). Returns px, world, conf (T,33) and which frames had nobody."""
     T=len(L);have=[t for t in range(T) if L[t]];N=len(have);C=[L[t] for t in have]
