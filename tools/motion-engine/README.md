@@ -67,3 +67,13 @@ Fighter brain, 30 Dec (brain.py, memory fighters.npz made by teach.py from 29 CM
 - Muay Thai clip: knees pointing the wrong way 28 -> 6 leg-frames. Punches 10 of 14 both; kicks and knees 11 -> 10 of 13, area right 6 of 11 -> 7 of 10. One-frame jumps 4.0 -> 4.2.
 - read(): stance and strike names by rule. On this clip both fighters come out orthodox, as in the film.
 - The talking brain (coach.mjs) gets text measurements only.
+
+## The right arm from above (30 Dec)
+- Complaint: an arm that always looks straight from above. It was the far arm: hidden behind the body, the tracker draws it as a straight stick.
+- `refine` used to run again after the brain and lay the raw picture direction back over the arms. It now runs before the brain, and for fighters nothing re-aims a limb afterwards.
+- `engine.drawn`: on the film, a hidden arm is drawn where the brain has it, not at the tracker's guess.
+- Fight clip, his right elbow from above (180 = straight): 154 before the brain, 96 now; straight more than half the time before, 5% now. Real captured fighters: 93, straight 10%.
+- Against the last version: arm jumps 4.5 to 3.5, shake 6.8 to 5.5 mm, wrong-way knee frames 6 to 4. Unseen real boxers: depth flips 3.1 to 2.9, arm error unchanged at 19 degrees. One more false hit (8, was 7).
+- Tried and dropped, no gain: folding elbows to the library's bend, distrusting unsure or short-looking arms.
+- Left: seen arms still about 10 degrees too open from above.
+- Viewer: Arms switch, on by itself in From above (right thick yellow, left thin white).

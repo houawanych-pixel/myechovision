@@ -34,12 +34,12 @@ def stand(F,W,H,fps):
             for i,y,z in((kn,.41,.015),(an,.82,0),(he,.87,-.05),(to,.88,.14)):
                 w[i]=w[h]+k*(np.array([0,y,0])+fw*z);d=k*(np.array([0,y,0])+fc*z)*px;r[i]=base[h]+[d[0]/W,d[1]/H,d[2]/W]
 
-def tidy(F,W,H,fps,done=False):
+def tidy(F,W,H,fps,done=False,use=1.):
     """Clean the tracked joints over the whole clip at once (looks ahead as well as back) and match them to the picture."""
     ok=np.array([f is not None for f in F]);t=np.arange(len(F));T=t[ok]
     g=lambda k,n:np.stack([np.stack([np.interp(t,T,[F[i][k][j][c] for i in T]) for c in range(n)],1) for j in range(33)],1)
     v=np.stack([np.interp(t,T,[F[i][3][j] for i in T]) for j in range(33)],1)
-    wo,px=refine(g(0,3),g(1,3)[...,:2]*[W,H],v,fps,**(dict(win=0,tol=0) if done else {}))
+    wo,px=refine(g(0,3),g(1,3)[...,:2]*[W,H],v,fps,**(dict(win=0,tol=0,use=use) if done else {}))
     for i in T:F[i][0][:]=wo[i];F[i][1][:,:2]=px[i]/[W,H]
     return wo
 
@@ -171,7 +171,7 @@ def one(d,got_=None,room=None,metres=1.7,raw_=False):
     got=sum(f is not None for f in F) if M is None else int((~M['miss']).sum())
     if got<4:return dict(tracked=got,total=len(F))
     no_legs=bool(legs_hidden(F))
-    aim=tidy(F,W,H,fps,M is not None)
+    aim=tidy(F,W,H,fps,M is not None,1. if M is None else M.get('use',1.))
     if no_legs:
         stand(F,W,H,fps);t_=[i for i,f in enumerate(F) if f];aim=np.stack([np.stack([np.interp(np.arange(len(F)),t_,[F[i][0][j,c] for i in t_]) for c in range(3)],1) for j in range(33)],1)
     R=level(F);hd=None
@@ -188,6 +188,13 @@ def one(d,got_=None,room=None,metres=1.7,raw_=False):
     extra={} if M is None else dict(state=M['state'].tolist(),px=np.round(M['px'],1).tolist(),rawpx=np.round(M['raw'],1).tolist(),conf=np.round(M['conf'],2).tolist(),headheld=[int(v) for v in M.get('headheld',[])])
     R_=dict(**extra,tracked=got,total=len(F),fps=fps,no_legs=no_legs,bvh=bvh,names=view['names'],parents=view['parents'],height=view['height'],rest=np.round(info['rest'],4).tolist(),pos=view['frames'],qn=[view['names'][i] for i in keep],q=np.round(q[1:],5).tolist());return (R_,info) if raw_ else R_
 MIND=None
+def drawn(w,px,st,sty,fps):
+    """The line over the film: an arm nobody can see is drawn where the brain has it, not where the tracker guessed."""
+    o=px.copy();m=lambda q:(q[:,11]+q[:,12]-q[:,23]-q[:,24])[:,:2]/2;s=np.linalg.norm(m(px),axis=1)/np.maximum(np.linalg.norm(m(w),axis=1),1e-3);s=space.soft(s,.3*fps)[:,None]
+    for i in(0,1):
+        h=(space.soft((np.maximum(st[:,13+i],st[:,15+i])>0).astype(float),.1*fps)*sty)[:,None]
+        for j in(13+i,15+i,17+i,19+i,21+i):o[:,j]=px[:,j]*(1-h)+(px[:,11+i]+(w[:,j]-w[:,11+i])[:,:2]*s)*h
+    return o
 def know(w,M,p,d,fps):
     """Let the movement brain settle what a flat film cannot show. Only when this moves like a fighter."""
     global MIND
@@ -221,13 +228,16 @@ def together(d):
     for i,p in zip(live,P):   # someone at the side of the picture is seen at an angle: turn them back
         F,M=Q[i];w=space.steer(np.array([f[0] for f in F]),p['px'],cam['f'],cam['cx'])
         for k in('world','steady'):M[k]=space.steer(M[k],p['px'],cam['f'],cam['cx'])
-        w,M['world'],M['steady']=space.lift([w,M['world'],M['steady']],p,cam,fps);w=know(w,M,p,d,fps)
+        w,M['world'],M['steady']=space.lift([w,M['world'],M['steady']],p,cam,fps)
+        # first match the picture, then think: whatever comes after the brain may not lay the raw picture back over its answer
+        w,_=refine(w,p['px'],np.where(p['state']==0,np.maximum(M['conf'],.6),np.minimum(M['conf'],.25)),fps,use=float(d.get('brain') is not False)*p['style'],win=0,tol=0)
+        w=know(w,M,p,d,fps);M['drawn']=drawn(w,p['px'],p['state'],p['style'],fps);M['use']=1. if d.get('brain') is False else 1-p['style']
         F=[(w[t],*f[1:]) for t,f in enumerate(F)]
         if cam.get('go'):   # from what the camera saw to the room that stands still
             tw=lambda A:space.stage.spin(A*[1,1,1],cam['go']['yaw'][:,None]);w=tw(w)
             for k in('world','steady'):M[k]=tw(M[k])
             F=[(w[t],np.c_[p['steadypx'][t]/[W,H],np.asarray(f[1])[:,2:]],*f[2:]) for t,f in enumerate(F)]
-        r,info=one(dict(d['people'][i],w=W,h=H,fps=d['fps'],slow=d['slow']),(F,M),p['world'][:,[23,24]].mean(1)[:,[0,2]],p['metres'],True);out[i]=r;BD.append(space.Body(info['J'],info['M'],info['unit']));BD[-1].plant=info['plant']
+        r,info=one(dict(d['people'][i],w=W,h=H,fps=d['fps'],slow=d['slow']),(F,M),p['world'][:,[23,24]].mean(1)[:,[0,2]],p['metres'],True);r['px']=np.round(M['drawn'],1).tolist();out[i]=r;BD.append(space.Body(info['J'],info['M'],info['unit']));BD[-1].plant=info['plant']
     E=space.meet(BD,P,cam,fps)
     for i,b in enumerate(BD):
         o=min((x for j,x in enumerate(BD) if j!=i),key=lambda x:np.linalg.norm((x.at('hips')-b.at('hips'))[:,[0,2]],axis=1).mean(),default=None);k=P[i].get('style',0.);r=brain.read(b,o,[e for e in E if e['sure']!='miss'],i,fps);out[live[i]]['mind']=dict(fighter=round(k,2),knows=round(P[i].get('knows',0.),2),**r)
