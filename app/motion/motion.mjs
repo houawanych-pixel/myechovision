@@ -15,7 +15,7 @@ import { loadPose } from './pose.mjs?v=4';
 import { People } from './people.mjs?v=4';
 import { Stage } from './stage.mjs?v=1';
 import { STYLES, record, grow } from './hair.mjs?v=1';
-import * as COACH from './coach.mjs?v=1';
+import * as COACH from './coach.mjs?v=2';
 import { FightTracker } from './fight.mjs?v=2';
 const $ = i => document.getElementById(i), COL = ['#ff4b4b', '#3d8bff', '#35c26b', '#f0b429'], NAME = ['Red', 'Blue', 'Green', 'Yellow'], MOST = 4, HANDSTEP = 4, four = v => [0, 1, 2, 3].map(() => v), FPS = 30, MAXS = 20;
 const CHARS = [['man', 'Mannequin', 'assets/rigs/mannequin-man.glb'], ['woman', 'Woman mannequin', 'assets/rigs/mannequin-woman.glb'], ['stick', 'Stick figure'], ['hova', 'Hova', 'assets/rigs/hova.glb'], ['judy', 'Judy', 'assets/rigs/judy.glb'], ['tack', 'Tack', 'assets/rigs/tack.glb']];
