@@ -33,3 +33,5 @@ novel or screenplay you write from them — is yours to keep and publish.
 - `app/vendor/ort/` — ONNX Runtime Web, MIT
 
 *Not legal advice; this file states the author's terms in plain words.*
+
+Motion studio fighter brain (tools/motion-engine/fighters.npz, inside app/motion/engine.zip): 5,000 poses worked out from boxing and kicking takes of the Carnegie Mellon University motion capture database, free for research and commercial projects (the data itself may not be resold). The data used in this project was obtained from mocap.cs.cmu.edu. The database was created with funding from NSF EIA-0196217. BVH conversion by Bruce Hahne (cgspeed).

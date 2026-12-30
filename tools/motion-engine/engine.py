@@ -4,7 +4,7 @@ import json
 import numpy as np
 import legs
 from refine import refine
-import choose,rigid,space,outline
+import choose,rigid,space,outline,brain
 from mocapy.detect.mediapipe_detect import Detector
 import mocapy.solve.head as head
 from mocapy.pipeline import landmarks_to_bvh
@@ -187,6 +187,17 @@ def one(d,got_=None,room=None,metres=1.7,raw_=False):
     keep=[i for i,n in enumerate(view['names']) if n!='Site'];q=quat(info['G'][:,keep])
     extra={} if M is None else dict(state=M['state'].tolist(),px=np.round(M['px'],1).tolist(),rawpx=np.round(M['raw'],1).tolist(),conf=np.round(M['conf'],2).tolist(),headheld=[int(v) for v in M.get('headheld',[])])
     R_=dict(**extra,tracked=got,total=len(F),fps=fps,no_legs=no_legs,bvh=bvh,names=view['names'],parents=view['parents'],height=view['height'],rest=np.round(info['rest'],4).tolist(),pos=view['frames'],qn=[view['names'][i] for i in keep],q=np.round(q[1:],5).tolist());return (R_,info) if raw_ else R_
+MIND=None
+def know(w,M,p,d,fps):
+    """Let the movement brain settle what a flat film cannot show. Only when this moves like a fighter."""
+    global MIND
+    if d.get('brain') is False:return w
+    if MIND is None:MIND=brain.Brain()
+    st=p['state'];cf=M['conf'];seen=np.stack([np.where(np.maximum(st[:,a],st[:,b])>0,.0,np.clip((np.minimum(cf[:,a],cf[:,b])-.3)/.5,.1,1)) for a,b,_ in brain.BONES],1);seen=np.stack([space.soft(seen[:,i],.1*fps) for i in range(8)],1)
+    hid=1-np.clip(seen*3,0,1);seen[:,4:]=np.maximum(seen[:,4:],.2)   # a hidden leg was laid along the outline of the body: that still counts for something
+    sty=p['style'];g,fit=MIND.think(M['steady'],seen,fps);k=sty*space.soft(np.clip((1.6-fit)/.9,0,1),.2*fps)
+    trust=k[:,None]*brain.TRUST;p['fit']=float(np.median(fit));p['knows']=float(k.mean())
+    M['world']=brain.straighten(M['world'],g,seen,trust,hid);M['steady']=brain.straighten(M['steady'],g,seen,trust,hid);return brain.straighten(w,g,seen,trust,hid)
 def crowd(BD):
     """Per frame: how deep two bodies still overlap, in metres, and where."""
     if len(BD)<2:return []
@@ -204,17 +215,22 @@ def together(d):
     live=[i for i,g in enumerate(Q) if g is not None and int((~g[1]['miss']).sum())>=4];out=[dict(tracked=0,total=len(p['looks'])) for p in d['people']]
     if not live:return dict(people=out,swaps=sw)
     P=[dict(px=Q[i][1]['px'],Q=Q[i][1]['steady'],state=Q[i][1]['state'],size=Q[i][1]['size']) for i in live];cam=space.room(P,W,H,fps,d.get('fov') or (56. if H>W else 48.),d.get('track'))
+    sty=[brain.style(Q[i][1]['steady']) for i in live]
+    for p,s in zip(P,sty):p['style']=max(s,.9*max(sty))   # it takes two to fight
     BD=[]
     for i,p in zip(live,P):   # someone at the side of the picture is seen at an angle: turn them back
         F,M=Q[i];w=space.steer(np.array([f[0] for f in F]),p['px'],cam['f'],cam['cx'])
         for k in('world','steady'):M[k]=space.steer(M[k],p['px'],cam['f'],cam['cx'])
-        w,M['world'],M['steady']=space.lift([w,M['world'],M['steady']],p,cam,fps);F=[(w[t],*f[1:]) for t,f in enumerate(F)]
+        w,M['world'],M['steady']=space.lift([w,M['world'],M['steady']],p,cam,fps);w=know(w,M,p,d,fps)
+        F=[(w[t],*f[1:]) for t,f in enumerate(F)]
         if cam.get('go'):   # from what the camera saw to the room that stands still
             tw=lambda A:space.stage.spin(A*[1,1,1],cam['go']['yaw'][:,None]);w=tw(w)
             for k in('world','steady'):M[k]=tw(M[k])
             F=[(w[t],np.c_[p['steadypx'][t]/[W,H],np.asarray(f[1])[:,2:]],*f[2:]) for t,f in enumerate(F)]
         r,info=one(dict(d['people'][i],w=W,h=H,fps=d['fps'],slow=d['slow']),(F,M),p['world'][:,[23,24]].mean(1)[:,[0,2]],p['metres'],True);out[i]=r;BD.append(space.Body(info['J'],info['M'],info['unit']));BD[-1].plant=info['plant']
     E=space.meet(BD,P,cam,fps)
+    for i,b in enumerate(BD):
+        o=min((x for j,x in enumerate(BD) if j!=i),key=lambda x:np.linalg.norm((x.at('hips')-b.at('hips'))[:,[0,2]],axis=1).mean(),default=None);k=P[i].get('style',0.);r=brain.read(b,o,[e for e in E if e['sure']!='miss'],i,fps);out[live[i]]['mind']=dict(fighter=round(k,2),knows=round(P[i].get('knows',0.),2),**r)
     for e in E:e['a'],e['b']=live[e['a']],live[e['b']]
     for i,b in zip(live,BD):
         r=out[i];keep=[k for k,j in enumerate(b.J) if j[0]!='Site'];L=r['bvh'].splitlines();m=next(k for k,l in enumerate(L) if l.startswith('MOTION'));r['bvh']=write(L,m,b.M,fps);r['pos']=np.round(b.P[1:],3).tolist();r['q']=np.round(quat(b.G[:,keep])[1:],5).tolist();r['metre']=b.u;r['tall']=P[live.index(i)]['metres'];r['steps']=space.steps(b,fps)
