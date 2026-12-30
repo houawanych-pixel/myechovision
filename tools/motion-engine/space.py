@@ -1,5 +1,5 @@
 """One shared room for everybody. One camera, one floor, and each person's real place in it, in metres: x to the right, y up, z towards the camera."""
-import numpy as np
+import numpy as np,stage
 from rigid import soft,runs
 BODY=[11,12,13,14,15,16,23,24,25,26,27,28];FOOT=((27,29,31),(28,30,32));LEGSUM=((23,25),(25,27))
 def size_of(Q):
@@ -18,14 +18,14 @@ def place(X,px,w,f,cx,cy):
             q=np.linalg.lstsq(A*W[:,None],b*W,rcond=None)[0];e=np.hypot(f*(x+q[0])/(z+q[2])-u,f*(y+q[1])/(z+q[2])-v);m=np.median(e[ww>0]) if (ww>0).any() else 1;ww=w[t]/(1+(e/(2*m+1e-6))**2)
         O[t]=q
     return O
-def standing(Q,px,st,fps,size):
+def standing(Q,px,st,fps,size,go=None,cam=None):
     """Per foot: is it on the floor? Low, still in the picture, and seen."""
     T=len(Q);r=[]
     for a,h,t_ in FOOT:
-        p=soft(px[:,[a,h,t_]].mean(1),.1*fps);v=np.linalg.norm(np.gradient(p,axis=0),axis=1)*fps/size;r.append((v<.35)&(st[:,a]==0))
+        p=soft(px[:,[a,h,t_]].mean(1),.1*fps);v=np.linalg.norm(np.gradient(p,axis=0) if go is None else stage.still(p,go,cam),axis=1)*fps/size;r.append((v<.35)&(st[:,a]==0))
     ay=np.stack([px[:,27,1],px[:,28,1]],1);low=ay.max(1);r=np.stack(r,1)&(ay>low[:,None]-.05*size);return r
 SOB,SAC,SAN,SVE=.15,5.,.05,1.6   # metres of doubt in one depth reading, m/s2 and m/s a body may do, metres a planted foot may seem to move
-def anchored(z,w,X,on,fps):
+def anchored(z,w,X,on,fps,drift=None):
     """Depth of a body over the whole clip at once. Readings from the picture count by how much of the body was seen; a planted foot is an anchor: its place on the floor
     is one unknown number for as long as it stands there, and the body moves around it. Readings that no body could follow lose their say."""
     T=len(z);A=[];K=[(i,a,b) for i in range(2) for a,b in runs(on[:,i]) if b-a>=max(4,.13*fps)];n=T+len(K)
@@ -33,18 +33,31 @@ def anchored(z,w,X,on,fps):
     N=np.zeros((n,n));ac=1/(SAC/fps**2)**2/6;ve=1/(SVE/fps)**2/6
     D2=np.diff(np.eye(T),2,axis=0);D1=np.diff(np.eye(T),axis=0);N[:T,:T]=ac*D2.T@D2+ve*D1.T@D1;g=np.zeros(n)
     for q,(i,a,b) in enumerate(K):
-        c=1/SAN**2/3;off=X[:,FOOT[i][0],2]
+        c=1/SAN**2/3;off=X[:,FOOT[i][0],2]-(0 if drift is None else drift(i,a,b))
         for t in range(a,b):N[t,t]+=c;N[T+q,T+q]+=c;N[t,T+q]-=c;N[T+q,t]-=c;g[t]-=c*off[t];g[T+q]+=c*off[t]
     r=np.ones(T);corr=max(1.,.2*fps);x=z
     for _ in range(8):
         o=w*r/SOB**2/corr;M=N.copy();M[np.arange(T),np.arange(T)]+=o;h=g.copy();h[:T]+=o*z;M[np.arange(n),np.arange(n)]+=1e-9;x=np.linalg.solve(M,h)[:T];r=1/(1+((z-x)/.18)**2)
     return x
-def room(P,W,H,fps,fov=48.):
+def room(P,W,H,fps,fov=48.,track=None):
+    """The room as the camera sees it; and when spots in the room were followed, the camera's own movement taken out."""
+    cam=view(P,W,H,fps,fov)
+    if not track or len(track)!=len(P[0]['px']):return cam
+    st=stage.solve(track,cam,float(np.median(np.concatenate([p['cam'][:,[23,24],2].ravel() for p in P]))),fps)
+    if st is None:return cam
+    for p in P:p['film']=p['px'];p['px']=stage.calm(p['px'],st['sim'][:,None],cam)
+    first=cam;cam=view(P,W,H,fps,fov,st,first);cam['go']=st;cam['mid']=[0,0,0]
+    for p in P:
+        Y=p['world'];Y=np.stack([Y[...,0],Y[...,1],-Y[...,2]],-1);X=stage.room(Y,st);p['steadypx']=stage.flat(X,cam)+(p['px']-stage.flat(Y,cam));p['world']=np.stack([X[...,0],X[...,1],-X[...,2]],-1)
+    mid=np.mean([p['world'][:,[23,24]].mean((0,1)) for p in P],0);mid[1]=0
+    for p in P:p['world']=p['world']-mid
+    cam['mid']=mid.tolist();return cam
+def view(P,W,H,fps,fov=48.,go=None,first=None):
     """P: list of dicts px (T,33,2), Q (T,33,3) connected rig, state, size. Fills in root (T,3) for each and returns the camera."""
     f=.5*H/np.tan(np.radians(fov)/2) if H>=W else .5*W/np.tan(np.radians(max(fov,55.))/2);cx,cy=W/2,H/2;lean=[]
     for p in P:
         p['k']=1.24/size_of(p['Q']);X=steer(p['Q']*p['k'],p['px'],f,cx);p['X']=X;w=np.where(p['state'][:,BODY]==0,1.,.03);p['T']=place(X,p['px'],w,f,cx,cy)
-        p['on']=standing(p['Q'],p['px'],p['state'],fps,p['size']);v=(X[:,11]+X[:,12])/2-(X[:,27]+X[:,28])/2;up=p['on'].any(1)&(v[:,1]<-.9);p['up']=up
+        p['on']=standing(p['Q'],p['px'],p['state'],fps,p['size'],go,first);v=(X[:,11]+X[:,12])/2-(X[:,27]+X[:,28])/2;up=p['on'].any(1)&(v[:,1]<-.9);p['up']=up
         if up.sum()>5:lean+=list(np.arctan2(v[up,2],-v[up,1]))
     th0=float(np.clip(np.median(lean)+.07,-.15,.6)) if lean else .1   # fighters lean in by about 4 degrees
     # the floor: one flat plane under every planted foot. Tilt stays near what the standing bodies say; body sizes may differ a little
@@ -63,18 +76,21 @@ def room(P,W,H,fps,fov=48.):
         _,th,h,s=best
     else:th,h,s=th0,float(np.median([np.percentile((p['X'][:,[27,28]]+p['T'][:,None])[...,1],80) for p in P])),np.ones(n)
     ct,sn=np.cos(th),np.sin(th);h=h if h>.2 else 1.2
+    def drift(i,a,b):   # how much nearer or further a foot that stands still gets because the camera itself moves
+        lens=dict(f=f,cx=cx,cy=cy,tilt=th,h=h);q=stage.room(stage.level(p['px'][:,FOOT[i][0]],lens)[:,None],go)[:,0];spot=np.median(q[a:b],0);Y=stage.back(np.repeat(spot[None,None],len(q),0),go)[:,0];return Y[:,2]*ct-np.median(Y[a:b,2])*ct
     for k,p in enumerate(P):
         X=p['X']*s[k];T=p['T']*s[k];tz=T[:,2].copy();wt=np.where((p['state'][:,BODY]==0).sum(1)>5,1.,.1)
         # a planted foot tells the distance best: its picture height is a spot on the floor
         num,den=tz*wt,wt.copy()
         for i,(a,_,_) in enumerate(FOOT):
             v=(p['px'][:,a,1]-cy)/f;z=(h-.0)/np.maximum(v*ct+sn,1e-3)-X[:,a,2];g=p['on'][:,i]&(np.abs(z-tz)<.9);num=num+np.where(g,3*z,0);den=den+np.where(g,3.,0)
-        seen=(p['state'][:,BODY]==0).mean(1);z=anchored(num/den,den*np.clip((seen-.25)/.6,.02,1)**2,X,p['on'],fps)
+        seen=(p['state'][:,BODY]==0).mean(1);z=anchored(num/den,den*np.clip((seen-.25)/.6,.02,1)**2,X,p['on'],fps,drift if go else None)
         vis=np.where(p['state'][:,[11,12,23,24]]<2,1.,.05);q=p['px'][:,[11,12,23,24]];Z=X[:,[11,12,23,24],2]+z[:,None];x=((q[...,0]-cx)/f*Z-X[:,[11,12,23,24],0])*vis;y=((q[...,1]-cy)/f*Z-X[:,[11,12,23,24],1])*vis
         c=np.stack([x.sum(1)/vis.sum(1),y.sum(1)/vis.sum(1),z],1);J=X+c[:,None]   # joints in camera space
         Yw=h-(J[...,1]*ct+J[...,2]*sn);Zw=J[...,2]*ct-J[...,1]*sn;p['world']=np.stack([J[...,0],Yw,-Zw],-1);p['scale']=float(s[k]*p['k']);p['metres']=float(1.70*s[k]);p['cam']=J
     h+=.085   # the fit used ankles; the floor is a little lower
     for p in P:p['world'][...,1]+=.085
+    if go:return dict(f=float(f),cx=cx,cy=cy,tilt=float(th),h=float(h),mid=[0,0,0],scale=[float(x) for x in s])
     mid=np.mean([p['world'][:,[23,24]].mean((0,1)) for p in P],0);mid[1]=0
     for p in P:p['world']=p['world']-mid
     return dict(f=float(f),cx=cx,cy=cy,tilt=float(th),h=float(h),mid=mid.tolist(),scale=[float(x) for x in s])
@@ -97,7 +113,9 @@ def lift(W,p,cam,fps):
     return O
 def project(cam,X):
     """Shared room back to picture points."""
-    X=np.asarray(X)+cam['mid'];ct,sn=np.cos(cam['tilt']),np.sin(cam['tilt']);d=cam['h']-X[...,1];z=-X[...,2];y=d*ct-z*sn;zc=d*sn+z*ct;zc=np.maximum(zc,.05);return np.stack([cam['f']*X[...,0]/zc+cam['cx'],cam['f']*y/zc+cam['cy']],-1)
+    X=np.asarray(X)+cam['mid']
+    if cam.get('go'):Y=stage.back(np.stack([X[...,0],X[...,1],-X[...,2]],-1),cam['go']);return stage.bend(stage.flat(Y,cam),cam['go']['sim'][(slice(None),)+(None,)*(Y.ndim-2)],cam)
+    ct,sn=np.cos(cam['tilt']),np.sin(cam['tilt']);d=cam['h']-X[...,1];z=-X[...,2];y=d*ct-z*sn;zc=d*sn+z*ct;zc=np.maximum(zc,.05);return np.stack([cam['f']*X[...,0]/zc+cam['cx'],cam['f']*y/zc+cam['cy']],-1)
 
 # ---- bodies as bones with thickness, in metres
 SEG=[('head','head',.105,'head'),('chest','neck',.12,'chest'),('spine','chest',.135,'chest'),('hips','spine',.135,'belly'),
@@ -248,11 +266,39 @@ def limits(b,state,fps):
         b.fk();K,A,X=b.at(s+'LowerLeg'),b.at(s+'Foot'),b.at(toe);sh=unit(A-K);tv=X-A;ln=np.linalg.norm(tv,axis=1,keepdims=True);tv=tv/(ln+1e-9)
         d=K-H-unit(A-H)*((K-H)*unit(A-H)).sum(1,keepdims=True);w=np.clip((np.linalg.norm(d,axis=1)-.03)/.07,0,1)[:,None];k=unit(unit(d)*w+f*(1-w));k=unit(k-sh*(k*sh).sum(1,keepdims=True));lat=np.cross(sh,k)
         x,y,z=[(tv*q).sum(1) for q in(k,sh,lat)];x2=np.maximum(x,.42);z2=np.clip(z,-.5,.5);y2=np.clip(y,-.6,.95);far=np.abs(x2-x)+np.abs(z2-z)+np.abs(y2-y);new=unit(k*x2[:,None]+sh*y2[:,None]+lat*z2[:,None])
-        low=(.012-A[:,1])/(ln[:,0]+1e-9);dig=(new[:,1]<low)&(low<.9);h_=np.sqrt(np.maximum(1-low**2,0));fl=unit(new*[1,0,1]);new=np.where(dig[:,None],fl*h_[:,None]+np.array([0,1,0])*low[:,None],new);far=np.where(dig,1,far)   # toes stay above the floor
+        low=(.012-A[:,1])/(ln[:,0]+1e-9);dig=(new[:,1]<low)&(low<.9);h_=np.sqrt(np.maximum(1-low**2,0));fl=unit((new*.5+k+.5*unit(np.cross(L-R,C-(L+R)/2)))*[1,0,1]);new=np.where(dig[:,None],fl*h_[:,None]+np.array([0,1,0])*low[:,None],new);far=np.where(dig,1,far)   # toes stay above the floor
         for t in np.where(far>.01)[0]:
             G=b.b(tv[t],new[t])@b.G[t+1,ic];q=b.col[ic]+sum('pos' in c for c in b.J[ic][3]);b.M[t+1,q:q+3]=b.e(b.G[t+1,ib].T@G)
         b.fk()
 ANKLE=.095
+G9=9.81
+WT=[('hips',.24),('chest',.30),('head',.08),('leftLowerArm',.05),('rightLowerArm',.05),('leftUpperLeg',.05),('rightUpperLeg',.05),('leftLowerLeg',.06),('rightLowerLeg',.06),('leftFoot',.03),('rightFoot',.03)]
+def balance(b):return sum(w*b.at(n) for n,w in WT if n in b.ix)/sum(w for n,w in WT if n in b.ix)
+def physics(b,state,fps):
+    """Weight is real. Nobody hangs in the air: with both feet up the body is thrown and falls back, or it was never up. Nobody drops faster than gravity pulls."""
+    T=len(b.P)-1;st=np.asarray(state)[:T];L,R=b.at('leftFoot')[:,1],b.at('rightFoot')[:,1];low=np.minimum(L,R);hip=b.at('hips')[:,1];v=b.at('chest')-b.at('hips');up=v[:,1]/(np.linalg.norm(v,axis=1)+1e-9)>.75;tall=np.median(hip);flat=v[:,1]/(np.linalg.norm(v,axis=1)+1e-9)<.5;fly=np.zeros(T,bool);dn=np.zeros(T);out=[]
+    seen=np.where(L<R,st[:,27]==0,st[:,28]==0)
+    for x,y in runs(low>ANKLE+.035):
+        c=low[x:y].max()-ANKLE;far=2*np.sqrt(2*(c+.12)/G9)+.1;real=(y-x)/fps<far and (y-x)>=.1*fps and seen[x:y].mean()>.5 and up[x:y].all() and hip[x:y].max()>tall and c>.06
+        if flat[x:min(T,y+int(.35*fps))].any():real=False   # going down backwards: the heels stay on the floor
+        falls=flat[x:min(T,y+int(.35*fps))].any()
+        if real:fly[x:y]=True;out.append((int(x),int(y)-1,round(float(c),2)))
+        elif falls or up[x:y].mean()>.5 or hip[x:y].max()<tall:dn[x:y]=low[x:y]-ANKLE
+    if dn.max()>0:   # it was only a bad guess of the height: put the lower foot back on the floor
+        d=np.zeros((T,3));d[:,1]=-np.minimum(soft(dn,.12*fps)*1.02,np.maximum(low-ANKLE+.01,0));b.shift(d)
+    C=balance(b);y=C[:,1];k=G9/fps**2;D2=np.diff(np.eye(T),2,axis=0);air=np.array([fly[t:t+3].all() for t in range(T-2)]) if T>2 else np.zeros(0,bool)
+    if T>4:
+        z=y.copy()
+        for _ in range(25):   # in the air exactly gravity; on the ground never more than gravity
+            a=D2@z;w=np.where(air,40.,np.where(a<-k*1.02,12.,0.));N=np.eye(T)+(D2*w[:,None]).T@D2*1.;q=np.linalg.solve(N,y-(D2*w[:,None]).T@np.full(T-2,k));
+            if np.abs(q-z).max()<1e-4:z=q;break
+            z=q
+        d=np.zeros((T,3));d[:,1]=np.clip(z-y,-.2,.2)
+        if air.any():   # and no change of course either
+            w=np.where(air,40.,0.);N=np.eye(T)+(D2*w[:,None]).T@D2
+            for i in(0,2):d[:,i]=np.clip(np.linalg.solve(N,C[:,i])-C[:,i],-.12,.12)
+        b.shift(d)
+    b.jumps=out
 def ground(b,fps):
     """Feet belong on the floor: nobody sinks into it, and a foot that stands still stands on it."""
     T=len(b.P)-1;v=b.at('chest')-b.at('hips');lie=soft(np.clip((np.degrees(np.arccos(np.clip(v[:,1]/(np.linalg.norm(v,axis=1)+1e-9),-1,1)))-58)/14,0,1),.15*fps)
@@ -287,15 +333,15 @@ def steps(b,fps):
     return sorted(o,key=lambda q:q['t0'])
 def meet(BD,P,cam,fps):
     """Bring real hits together and stop bodies from going through each other. The picture decides what is a hit; nothing is pulled together to make one."""
-    E=judge(BD,P,cam,fps) if len(BD)>1 else [];T=len(BD[0].P)-1;z=np.array([0,0,1.])
+    E=judge(BD,P,cam,fps) if len(BD)>1 else [];T=len(BD[0].P)-1;go=cam.get('go');z=np.tile([0,0,1.],(T,1)) if go is None else np.stack([-np.sin(go['yaw']),0*go['yaw'],np.cos(go['yaw'])],1)
     for e in E:
         # how much nearer in depth would make them touch
         A,B,k=BD[e['a']],BD[e['b']],e['t3'];p=A.at(tip_of(e['limb'])[0])[k];best=0;cur=e['gap0']
         if e['ok']:
             S=[(B.at(a)[k:k+1],B.at(b)[k:k+1],w) for a,b,w,nm in SEG if nm in PARTS.get(e['part'],(e['part'],))]
-            x,sd,_=across(A,B,e['limb'],k);sd=sd@z if e['front'] and x>-.3 else 0;low=9
+            x,sd,_=across(A,B,e['limb'],k);sd=sd@z[k] if e['front'] and x>-.3 else 0;low=9
             for d in np.linspace(-.16,.16,33):
-                r=min(np.linalg.norm(near((p+z*d)[None],a,b)[0]-p-z*d)-w-tip_of(e['limb'])[1] for a,b,w in S);q=max(r,0)+.8*max(0,.05-x-sd*d)*(abs(sd)>.4)+.12*abs(d)
+                r=min(np.linalg.norm(near((p+z[k]*d)[None],a,b)[0]-p-z[k]*d)-w-tip_of(e['limb'])[1] for a,b,w in S);q=max(r,0)+.8*max(0,.05-x-sd*d)*(abs(sd)>.4)+.12*abs(d)
                 if q<low:low,best=q,d
         e['dz']=float(best)
     # a small, short correction of the distance between two people around each real hit, shared by both
@@ -312,7 +358,7 @@ def meet(BD,P,cam,fps):
                 if w.max()<=0:continue
                 o=o*[1,0,1];l=np.linalg.norm(o,axis=1);sep=(BD[i].at('hips')-BD[j].at('hips'))*[1,0,1];o=np.where(l[:,None]>.3,o,sep);s=(o*sep).sum(1)<0;o[s]=sep[s];o=o/(np.linalg.norm(o,axis=1,keepdims=True)+1e-9)
                 r=max(2,int(.2*fps));f=np.pad(w,r,mode='edge');f=np.array([f[t:t+2*r+1].max() for t in range(T)]);d=soft(o,.5*fps)*soft(np.minimum(f,.22),.45*fps)[:,None]*.8;BD[i].shift(.5*d);BD[j].shift(-.5*d)
-    for b in BD:ground(b,fps)
+    for b,p_ in zip(BD,P):physics(b,p_['state'],fps);ground(b,fps)
     # feet that stood still before everyone was moved into place stand still again
     ez=max(2,int(.17*fps))
     for b in BD:

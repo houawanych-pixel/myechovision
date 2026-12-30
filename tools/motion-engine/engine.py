@@ -203,17 +203,22 @@ def together(d):
         g=many(dict(p,w=W,h=H,around=[o['outline'] for o in d['people'] if o is not p and o.get('outline')]),W,H,fps);Q.append(g)
     live=[i for i,g in enumerate(Q) if g is not None and int((~g[1]['miss']).sum())>=4];out=[dict(tracked=0,total=len(p['looks'])) for p in d['people']]
     if not live:return dict(people=out,swaps=sw)
-    P=[dict(px=Q[i][1]['px'],Q=Q[i][1]['steady'],state=Q[i][1]['state'],size=Q[i][1]['size']) for i in live];cam=space.room(P,W,H,fps,d.get('fov') or 48.)
+    P=[dict(px=Q[i][1]['px'],Q=Q[i][1]['steady'],state=Q[i][1]['state'],size=Q[i][1]['size']) for i in live];cam=space.room(P,W,H,fps,d.get('fov') or (56. if H>W else 48.),d.get('track'))
     BD=[]
     for i,p in zip(live,P):   # someone at the side of the picture is seen at an angle: turn them back
         F,M=Q[i];w=space.steer(np.array([f[0] for f in F]),p['px'],cam['f'],cam['cx'])
         for k in('world','steady'):M[k]=space.steer(M[k],p['px'],cam['f'],cam['cx'])
         w,M['world'],M['steady']=space.lift([w,M['world'],M['steady']],p,cam,fps);F=[(w[t],*f[1:]) for t,f in enumerate(F)]
+        if cam.get('go'):   # from what the camera saw to the room that stands still
+            tw=lambda A:space.stage.spin(A*[1,1,1],cam['go']['yaw'][:,None]);w=tw(w)
+            for k in('world','steady'):M[k]=tw(M[k])
+            F=[(w[t],np.c_[p['steadypx'][t]/[W,H],np.asarray(f[1])[:,2:]],*f[2:]) for t,f in enumerate(F)]
         r,info=one(dict(d['people'][i],w=W,h=H,fps=d['fps'],slow=d['slow']),(F,M),p['world'][:,[23,24]].mean(1)[:,[0,2]],p['metres'],True);out[i]=r;BD.append(space.Body(info['J'],info['M'],info['unit']));BD[-1].plant=info['plant']
     E=space.meet(BD,P,cam,fps)
     for e in E:e['a'],e['b']=live[e['a']],live[e['b']]
     for i,b in zip(live,BD):
         r=out[i];keep=[k for k,j in enumerate(b.J) if j[0]!='Site'];L=r['bvh'].splitlines();m=next(k for k,l in enumerate(L) if l.startswith('MOTION'));r['bvh']=write(L,m,b.M,fps);r['pos']=np.round(b.P[1:],3).tolist();r['q']=np.round(quat(b.G[:,keep])[1:],5).tolist();r['metre']=b.u;r['tall']=P[live.index(i)]['metres'];r['steps']=space.steps(b,fps)
         a,z=b.at('hips'),None;r['px3']=np.round(space.project(cam,np.stack([b.at(b.J[k][0]) for k in keep],1)),1).tolist()
+    if cam.get('go'):cam=dict(cam,go={k:(np.round(v,5).tolist() if k!='err' else v) for k,v in cam['go'].items()})
     return dict(people=out,swaps=sw,camera=cam,hits=[{k:v for k,v in e.items()} for e in E],inside=crowd(BD))
 

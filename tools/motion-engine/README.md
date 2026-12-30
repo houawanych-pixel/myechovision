@@ -50,3 +50,14 @@ Outline phase, 30 Dec (version 2604cc5 -> now). The pose model also draws the ou
 - One-frame jumps 3.2 -> 3.7 (worse), worst jolt 15 -> 12 cm. Known-answer fights 5.1 -> 6.2 (true motion 13.8).
 
 Joint limits, 30 Dec (space.limits, outline.knees; ruler crook.py). A knee points to the front of the body within what the hip can turn, and a foot stays in line with its shin. Leg-frames of 3,732 with a knee pointing the wrong way 76 -> 18 (guessed legs 59 -> 2), a twisted foot 94 -> 7. Leg direction on the known-answer fights 13.7 -> 13.5 degrees on average, hits unchanged.
+
+True floor, 30 Dec (stage.py, app/motion/stage.mjs). The film's camera had been treated as standing still; in the Muay Thai clip it turns up to 34 degrees within a shot. stage.mjs follows about 100 spots in the room from frame to frame (people masked out), stage.solve turns them into turn, slide, travel, zoom, roll and nod against the floor plane (fit 0.1 to 0.8 film pixels), and space.room places everybody in a room that stands still.
+- swing.py, known-answer fights seen by a camera that swings 14 degrees and slides 35 cm: error of the path across the floor 59 cm when the camera is taken as fixed, 8 cm when followed, 8 cm with a camera that really is fixed.
+- floor.py, standing feet put back on the floor from the film: they wander 3.4 to 6.7 cm instead of 4.9 to 9.3.
+- The finished body still lands about 33 film pixels off the film's body (median, unchanged). The lens width cannot be read from this clip; portrait films are taken as 56 degrees high.
+- Hits: punches 7 -> 10 of 14, area right 7 of 7 -> 10 of 10; kicks and knees 12 -> 11 of 13, area right 7 of 12 -> 6 of 11, one extra.
+
+Weight, 30 Dec (space.physics, ruler weight.py). Both feet up is only believed when the film shows it and it lasts no longer than a throw allows; then the balance point follows gravity exactly. Nobody drops faster than gravity. Someone going down backwards keeps his heels on the floor.
+- Frames hanging in the air 92 -> 0 of 1,866, frames dropping faster than gravity 24 -> 10 (the worst, 2.2 g, is the trunk hitting the floor). One-frame jumps 3.6 -> 4.0 a second (worse).
+
+Hair, 30 Dec (app/motion/hair.mjs). Three guide strands (left, back, right), each driving its own locks, simulated once for the whole clip against every body in it; the skull and the thickness of each limb are measured from the character. About a second of work for a 7 s clip. Not in the exported file.
