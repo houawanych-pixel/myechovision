@@ -24,6 +24,11 @@ def best_path(U,step,rstep):
     for i,j in B[::-1]:r2=j[a,r];a2=i[a,r2];a,r=a2,r2;o.append((a,r))
     o=np.array(o[::-1]);return TH[o[:,0]],RS[o[:,1]]
 def unit(v):return v/(np.linalg.norm(v,axis=-1,keepdims=True)+1e-9)
+def knees(H,K,A,L,R,C,hid):
+    """A knee points to the front of the body, give or take what the hip can turn. Hip and ankle stay, only the knee moves round the line between them.
+    H, K, A: this leg. L, R: both hips. C: chest. hid: 0 to 1, how much the leg is a guess; a guess gets less room."""
+    side=unit(L-R);up=unit(C-(L+R)/2);fw=unit(np.cross(side,up));e=unit(A-H);dn=-up;c=(dn*e).sum(1,keepdims=True);v=np.cross(dn,e);f=fw+np.cross(v,fw)+np.cross(v,np.cross(v,fw))/np.maximum(1+c,.05);f=unit(f-e*(f*e).sum(1,keepdims=True))
+    m=H+e*((K-H)*e).sum(1,keepdims=True);d=K-m;n=np.linalg.norm(d,axis=1,keepdims=True);q=d/(n+1e-9);x=(q*f).sum(1,keepdims=True);l=q-f*x;lo=(.45+.75*hid)[:,None];return m+unit(f*np.maximum(x,lo)+l)*n,f
 def fallen(px,nw,st,size,W,H,fps,M,O,g):
     """Someone whose whole outline is flat is lying down, whatever the joints say. The trunk goes down the way it was falling and stays down until the outline rises again."""
     T=len(px);h=np.full(T,np.nan);hip=np.percentile(px[:,[23,24],1],15)
@@ -150,4 +155,6 @@ def follow(px,nw,st,cf,size,W,H,fps,masks,others=()):
             q1=px[:,hp]+(nw[:,kn]-nw[:,hp])[:,:2]*s[:,None];q2=q1+(nw[:,an]-nw[:,kn])[:,:2]*s[:,None];px[:,kn]=px[:,kn]*(1-e)+q1*e;px[:,an]=px[:,an]*(1-e)+q2*e;st[own[-1]+1:b,[[kn],[an],*[[j] for j in ft]]]=1
         for i,j in enumerate(ft):nw[:,j]=nw[:,an]+rel[:,i];px[:,j]=px[:,an]+relp[:,i]
         back[:,q]=np.clip(sup/(.05*Z*.35*Z/g/g),0,1)*hidK
+    for hp,kn,an,ft in LEGS:   # what was guessed has to be a leg a body can make
+        h=soft((st[:,kn]>0).astype(float),.12*fps)*(st[:,kn]>0);k,_=knees(nw[:,hp],nw[:,kn],nw[:,an],nw[:,23],nw[:,24],(nw[:,11]+nw[:,12])/2,np.ones(T));mv=(k-nw[:,kn])*h[:,None];nw[:,kn]+=mv;px[:,kn]+=mv[:,:2]*s[:,None]
     return px,nw,back

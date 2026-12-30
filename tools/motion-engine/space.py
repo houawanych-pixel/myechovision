@@ -234,6 +234,24 @@ def judge(BD,P,cam,fps):
     # a kick that lands is one hit, not also a hit by the hand it brushes past
     leg=lambda e:e['limb'].split()[0]
     return [e for e in E if not ('hand' in e['limb'] and e['part'].split()[-1] in('shin','thigh') and any(k is not e and 'hand' not in k['limb'] and k['a']==e['b'] and k['b']==e['a'] and k['sure']!='miss' and leg(k)==e['part'].split()[0] and abs(k['t3']-e['t3'])<=.3*fps for k in E))]
+def limits(b,state,fps):
+    """Joints only go where joints can go: knees bend to the front, a foot stays in line with its shin and knee."""
+    from outline import knees,unit
+    T=len(b.P)-1;L,R=b.at('leftUpperLeg'),b.at('rightUpperLeg');C=b.at('chest')
+    for s,j in(('left',27),('right',28)):
+        hid=soft((np.asarray(state)[:T,j]>0).astype(float),.12*fps);ia,ib,ic=[b.ix[s+x] for x in('UpperLeg','LowerLeg','Foot')];H,K,A=[b.at(s+x) for x in('UpperLeg','LowerLeg','Foot')];N,f=knees(H,K,A,L,R,C,hid);mv=np.linalg.norm(N-K,axis=1)
+        for t in np.where(mv>.004)[0]:
+            Ga=b.b(K[t]-H[t],N[t]-H[t])@b.G[t+1,ia];Gb=b.b(A[t]-K[t],A[t]-N[t])@b.G[t+1,ib];Gc=b.G[t+1,ic]
+            for i,Q in((ia,b.G[t+1,b.J[ia][1]].T@Ga),(ib,Ga.T@Gb),(ic,Gb.T@Gc)):q=b.col[i]+sum('pos' in z for z in b.J[i][3]);b.M[t+1,q:q+3]=b.e(Q)
+        toe=next((x for x in(s+'ToeBase',s+'Toes') if x in b.ix),None)
+        if toe is None:continue
+        b.fk();K,A,X=b.at(s+'LowerLeg'),b.at(s+'Foot'),b.at(toe);sh=unit(A-K);tv=X-A;ln=np.linalg.norm(tv,axis=1,keepdims=True);tv=tv/(ln+1e-9)
+        d=K-H-unit(A-H)*((K-H)*unit(A-H)).sum(1,keepdims=True);w=np.clip((np.linalg.norm(d,axis=1)-.03)/.07,0,1)[:,None];k=unit(unit(d)*w+f*(1-w));k=unit(k-sh*(k*sh).sum(1,keepdims=True));lat=np.cross(sh,k)
+        x,y,z=[(tv*q).sum(1) for q in(k,sh,lat)];x2=np.maximum(x,.42);z2=np.clip(z,-.5,.5);y2=np.clip(y,-.6,.95);far=np.abs(x2-x)+np.abs(z2-z)+np.abs(y2-y);new=unit(k*x2[:,None]+sh*y2[:,None]+lat*z2[:,None])
+        low=(.012-A[:,1])/(ln[:,0]+1e-9);dig=(new[:,1]<low)&(low<.9);h_=np.sqrt(np.maximum(1-low**2,0));fl=unit(new*[1,0,1]);new=np.where(dig[:,None],fl*h_[:,None]+np.array([0,1,0])*low[:,None],new);far=np.where(dig,1,far)   # toes stay above the floor
+        for t in np.where(far>.01)[0]:
+            G=b.b(tv[t],new[t])@b.G[t+1,ic];q=b.col[ic]+sum('pos' in c for c in b.J[ic][3]);b.M[t+1,q:q+3]=b.e(b.G[t+1,ib].T@G)
+        b.fk()
 ANKLE=.095
 def ground(b,fps):
     """Feet belong on the floor: nobody sinks into it, and a foot that stands still stands on it."""
@@ -307,6 +325,7 @@ def meet(BD,P,cam,fps):
                     k_=0 if x<=t<y else (x-t if t<x else t-y+1);q=.5+.5*np.cos(np.pi*k_/(ez+1));u=min(max(t,x),y-1);mv[t]+=q*(spot-X[u])*[1,0,1];den[t]+=q
             mv/=np.maximum(den,1)[:,None];l=np.linalg.norm(mv,axis=1,keepdims=True);mv*=np.minimum(1,.14/np.maximum(l,1e-6))
             for t in np.where(l[:,0]>.002)[0]:b.reach(s,t,mv[t])
+    for b,p_ in zip(BD,P):limits(b,p_['state'],fps)
     # the last centimetres: the arm or leg itself
     r=max(2,int(.13*fps))
     for e in E:
