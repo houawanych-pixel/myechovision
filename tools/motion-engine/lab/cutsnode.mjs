@@ -1,0 +1,4 @@
+import { Cuts } from '/home/claude/myechovision/app/motion/cuts.mjs'; import { spawn } from 'child_process';
+const [, , file, W, H] = process.argv, C = new Cuts(+W, +H), n = C.w * C.h * 4, p = spawn('ffmpeg', ['-loglevel', 'error', '-i', file, '-vf', `scale=${C.w}:${C.h}:flags=area`, '-f', 'rawvideo', '-pix_fmt', 'rgba', '-']); let buf = Buffer.alloc(0), i = 0; const all = [], cuts = []; let ms = 0;
+for await (const d of p.stdout) { buf = Buffer.concat([buf, d]); while (buf.length >= n) { const t = performance.now(), c = C.step(buf.subarray(0, n)); ms += performance.now() - t; all.push([i, C.last]); if (c) cuts.push(i); buf = buf.subarray(n); i++ } }
+console.log(file, 'frames', i, 'cuts', cuts, 'ms per frame', (ms / i).toFixed(1)); console.log('lowest', all.sort((a, b) => a[1] - b[1]).slice(0, 22).map(([i, k]) => i + ':' + k.toFixed(2)).join(' '));

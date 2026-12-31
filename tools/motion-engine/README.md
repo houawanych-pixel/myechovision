@@ -94,3 +94,8 @@ Fighter brain, 30 Dec (brain.py, memory fighters.npz made by teach.py from 29 CM
 - Fixed: the line on the film was drawn in the steadied picture instead of the film.
 - Fight clip, 3D against tracked points, picture 1280 high: upper body 56/42/78/62/57 px per shot before, 25/23/40/32/31 now. Elbows of real boxers from above: 11 degrees too open before, about 4 now. Feet that stand still wander 0.8 cm (was 0.5).
 - Limits: in the tightest close-ups arms are up to about 100 px off, gloves hide the hands; the fighter out of the picture is a guess.
+
+## Kicks (31 Dec)
+- `strike.py`: a round kick comes from the side of the kicking leg and stays on the outside of the near leg or the trunk; no crossing to the inside. Only where in and out lies along the line of sight; where the film shows it the film wins. When it lands it touches.
+- `give`: hips of the one who is hit move 2 to 4.5 cm away from the kick and back within a third of a second, planted feet stay. This is a made movement, sized by the speed of the kick, not measured from the film.
+- Fight clip: 3 of 10 foot kicks crossed inside before, 0 now. Known fights: foot error 19.4 to 20.2 cm, so no gain there.

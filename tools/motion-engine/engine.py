@@ -4,7 +4,7 @@ import json
 import numpy as np
 import legs
 from refine import refine
-import choose,rigid,space,outline,brain,down,shots,match
+import choose,rigid,space,outline,brain,down,shots,match,strike
 from mocapy.detect.mediapipe_detect import Detector
 import mocapy.solve.head as head
 from mocapy.pipeline import landmarks_to_bvh
@@ -263,6 +263,7 @@ def shot(d):
     E=space.meet(BD,P,cam,fps)
     if MIMIC:
         L=[[out[i][k] for i in live] for k in('px','state','conf')];match.CLOSE=[close[i] for i in live];cam,_,_=match.frame(BD,*L,cam,fps,W,H);match.aside(BD,*L,cam,fps,W,H);cam,_,_=match.frame(BD,*L,cam,fps,W,H);match.mimic(BD,*L,cam,E,fps)
+    strike.land(BD,E,fps,cam);strike.give(BD,E,fps)
     MS=[down.unpack(d['people'][i]['outline'],W,H)[0] if d['people'][i].get('outline') else None for i in live]
     for i,b in enumerate(BD):
         if MS[i]:down.lay(b,MS[i],[m for j,m in enumerate(MS) if j!=i and m],cam,W,H,fps,np.asarray(out[live[i]]['conf'],float))
