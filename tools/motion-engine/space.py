@@ -282,15 +282,16 @@ def leap(b,p,fps):
     if np.corrcoef(Y,-np.asarray(p['px'])[:T,[23,24],1].mean(1))[0,1]<0:Y=-Y;sg=-1
     A=sg*np.asarray(p['world'])[:T,[27,28],1].min(1) if sg>0 else (-np.asarray(p['world'])[:T,[27,28],1]).min(1);cand=[]
     for x,y in runs(no):   # from when the lower foot really leaves the floor in the film until it is back
-        if x<2 or y>T-3:continue
-        n=max(2,int(.07*fps));s=np.arange(x,y);off=A[x:y]-np.interp(s,[x-1,y],[np.median(A[max(0,x-n):x]),np.median(A[y:y+n])])>.06;r=runs(off)
+        if x<2:continue
+        n=max(2,int(.07*fps));s=np.arange(x,y);z=np.median(A[y:y+n]) if y<=T-3 else np.median(A[T-n:T]);off=A[x:y]-np.interp(s,[x-1,y],[np.median(A[max(0,x-n):x]),z])>.06;r=runs(off)
         if r:u,w=max(r,key=lambda q:q[1]-q[0]);cand.append((max(2,x+u-1),min(T-3,x+w+1)))
     for x,y in cand:
         D=(y-x)/fps
-        if x<2 or y>T-3 or not .2<=D<=1. or up[x:y].min()<.5 or (st[x:y][:,[23,24]]>0).mean()>.3:continue
+        if x<2 or y>T-3 or not .2<=D<=1.6 or up[x:y].min()<.5 or (st[x:y][:,[23,24]]>0).mean()>.3:continue
         n=max(2,int(.07*fps));s=(np.arange(x,y)-x+1)/(y-x+1);e=lambda q:q[x:y]-(np.median(q[max(0,x-n):x+1])*(1-s)+np.median(q[y-1:y+n])*s);q=4*s*(1-s);film=e(Y);own=e(hip);h=float((film*q).sum()/(q@q));f=film-h*q;fit=1-(f@f)/(film@film+1e-9)
         if h<.2 or fit<.7:continue
-        h=min(h,G9*(D*1.1)**2/8);d=np.zeros((T,3));d[x:y,1]=np.maximum(h*q-own,0);d[:,1]=soft(d[:,1],max(1,.05*fps));b.shift(d);o.append((int(x),int(y)-1,round(h,2),round(float(fit),2)))
+        top=G9*D**2/8;hang=h<.55*top;h=min(h,G9*(D*1.1)**2/8);d=np.zeros((T,3));d[x:y,1]=np.maximum((soft(film,.1*fps) if hang else h*q)-own,0)   # films let people float: longer in the air than that height allows. Then the film decides, not the parabola
+        d[:,1]=soft(d[:,1],max(1,.05*fps));b.shift(d);o.append((int(x),int(y)-1,round(h,2),round(float(fit),2),bool(hang)))
     b.leaps=o;return o
 def physics(b,state,fps):
     """Weight is real. Nobody hangs in the air: with both feet up the body is thrown and falls back, or it was never up. Nobody drops faster than gravity pulls."""
@@ -302,9 +303,10 @@ def physics(b,state,fps):
         falls=flat[x:min(T,y+int(.35*fps))].any()
         if real:fly[x:y]=True;out.append((int(x),int(y)-1,round(float(c),2)))
         elif falls or up[x:y].mean()>.5 or hip[x:y].max()<tall:dn[x:y]=low[x:y]-ANKLE
-    for x,y,*_ in getattr(b,'leaps',None) or []:   # the film showed this one
+    for x,y,_,_,hang in getattr(b,'leaps',None) or []:   # the film showed this one
         dn[x:y+1]=0;a_=[t for t in range(x,y+1) if low[t]>ANKLE+.02];
-        if a_:fly[a_[0]:a_[-1]+1]=True
+        if hang:fly[x:y+1]=False
+        elif a_:fly[a_[0]:a_[-1]+1]=True
     if dn.max()>0:   # it was only a bad guess of the height: put the lower foot back on the floor
         d=np.zeros((T,3));d[:,1]=-np.minimum(soft(dn,.12*fps)*1.02,np.maximum(low-ANKLE+.01,0));b.shift(d)
     C=balance(b);y=C[:,1];k=G9/fps**2;D2=np.diff(np.eye(T),2,axis=0);air=np.array([fly[t:t+3].all() for t in range(T-2)]) if T>2 else np.zeros(0,bool)
