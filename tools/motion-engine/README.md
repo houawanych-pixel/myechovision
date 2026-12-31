@@ -85,3 +85,12 @@ Fighter brain, 30 Dec (brain.py, memory fighters.npz made by teach.py from 29 CM
 - Camera output has `shots` [{t0,t1,cam,turn,move,gap}]; ask `overlay.shotAt`.
 - Viewer: Film camera, Fight and cameras. Like the film follows the cuts.
 - Limits: dissolves are not found, a jump zoom from the same camera may be missed, action skipped by an edit is carried as if it went straight on.
+
+## Same shot as the film (31 Dec)
+- `match.py`: with the bodies finished, turn, place, zoom, roll and nod of the camera are solved again per frame so the 3D is framed like the film. A close-up is mostly zoom, not travel. `aside` lets a fighter step over sideways, `mimic` turns seen arms onto the film (70%), keeping their side in depth.
+- Close-ups: the tracker squeezes the whole body into the picture (hips on the chest). `choose.unsquash` takes the size from the face (trunk is about 7 times eyes to mouth), puts hips and legs back below the edge and stands the trunk up.
+- `choose.adopt`: two names on one body go to whoever stood there when they were last apart. `shots.bridge`: someone out of the picture keeps his distance to the other one.
+- Page: clothes decide who comes back (`dress`), a small body on somebody's head or chest is refused (`piece`), whip zooms are no cuts.
+- Fixed: the line on the film was drawn in the steadied picture instead of the film.
+- Fight clip, 3D against tracked points, picture 1280 high: upper body 56/42/78/62/57 px per shot before, 25/23/40/32/31 now. Elbows of real boxers from above: 11 degrees too open before, about 4 now. Feet that stand still wander 0.8 cm (was 0.5).
+- Limits: in the tightest close-ups arms are up to about 100 px off, gloves hide the hands; the fighter out of the picture is a guess.

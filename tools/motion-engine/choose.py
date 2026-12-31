@@ -179,3 +179,51 @@ def face(wo,cf,fps):
     for v in(x,f):
         p=np.pad(v,[(r,r),(0,0)],mode='edge');pw=np.pad(w,r,mode='edge');m=u(np.array([(p[i:i+2*r+1]*pw[i:i+2*r+1,None]).sum(0) for i in range(T)]));w=w*np.clip(((v*m).sum(1)-.35)/.4,.01,1)
     b=np.full(T,.4);x=u(local(x,w,fps,b,2.5,1.5));f=local(f,w,fps,b,2.5,1.5);f=u(f-(f*x).sum(1,keepdims=True)*x);return x,f
+
+def adopt(people,fps):
+    """Two names on one body, or one name lost and the other slowly slid onto the lost one's body: it belongs to whoever stood there when the two were last clearly apart."""
+    if len(people)!=2:return 0
+    TR=(11,12,23,24);trunk=lambda q:np.array([q['px'][j][:2] for j in TR],float);siz=lambda x:np.linalg.norm(x[0]+x[1]-x[2]-x[3])/2;n=min(len(p['looks']) for p in people);ref=None;moved=0
+    def give(a,b,t,add):   # everything b saw goes to a
+        for k in('looks','outline','hands'):
+            A,B=people[a].get(k),people[b].get(k)
+            if isinstance(A,list) and isinstance(B,list) and t<len(A) and t<len(B):
+                if k=='looks':A[t],B[t]=(list(A[t])+list(B[t]) if add else B[t]),[]
+                else:A[t],B[t]=(A[t] or B[t]),None
+    for t in range(n):
+        L=[p['looks'][t] for p in people];M=[np.median([trunk(q) for q in l],0) if l else None for l in L]
+        if M[0] is not None and M[1] is not None:
+            s=max(siz(M[0]),siz(M[1]),1.);far=np.linalg.norm(M[0].mean(0)-M[1].mean(0))
+            if far>.9*s and min(siz(M[0]),siz(M[1]))>.6*s:ref=(t,M[0].mean(0),M[1].mean(0),s);continue
+            one=np.linalg.norm(M[0]-M[1],axis=1).max()<.33*s
+        else:one=False
+        if ref is None or t-ref[0]>1.2*fps or np.linalg.norm(ref[1]-ref[2])<.9*ref[3]:continue
+        for b in(0,1):
+            a=1-b
+            if M[b] is None or (M[a] is not None and not one):continue
+            c=M[b].mean(0);da,db=np.linalg.norm(c-ref[1+a]),np.linalg.norm(c-ref[1+b])
+            if da<.5*db and db>.8*ref[3]:give(a,b,t,one);moved+=1;break
+    return moved
+
+RATIO=7.
+def unsquash(looks,fps,W,H):
+    """In a close-up the tracker squeezes the whole body into the picture: hips on the chest, knees at the belt. The face is right even then, and a trunk is about seven times as long as eyes to mouth.
+    Hips and legs go back to where they belong, mostly below the edge of the picture. Only when the feet are out of the picture."""
+    N=np.linalg.norm;T=len(looks);f=np.full(T,np.nan);tr=np.full(T,np.nan);feet=np.zeros(T,bool);ok=np.zeros(T,bool)
+    for t,L in enumerate(looks):
+        if not L:continue
+        P=np.median([np.array(q['px'],float) for q in L],0);f[t]=N(P[[2,5],:2].mean(0)-P[[9,10],:2].mean(0));tr[t]=N(P[[11,12],:2].mean(0)-P[[23,24],:2].mean(0));ok[t]=P[[0,2,5,9,10],2].min()>.7 and P[[11,12],2].min()>.5;feet[t]=max(P[27,2]*(P[27,1]<.97*H),P[28,2]*(P[28,1]<.97*H))>.5
+    g=ok&feet&(f>4);r0=float(np.clip(np.median(tr[g]/f[g]),6,8.5)) if g.sum()>10 else RATIO;s=ok&~feet
+    if s.sum()<3:return np.zeros(T)
+    k=np.where(s,r0*f/np.maximum(tr,1),1.);k=np.where(np.isfinite(k),k,1.);i=np.where(ok&np.isfinite(f))[0]
+    if len(i)<3:return np.zeros(T)
+    k=np.interp(np.arange(T),i,k[i]);n=max(1,int(.1*fps));k=np.array([np.median(k[max(0,t-n):t+n+1]) for t in range(T)]);k=np.convolve(np.pad(k,n,mode='edge'),np.ones(2*n+1)/(2*n+1),'valid');done=np.zeros(T)
+    for t,L in enumerate(looks):
+        a=float(np.clip(k[t],1,3.2));a=1+(a-1)*min(1,max(0,(a-1.08)/.12))
+        if a<1.02 or feet[t]:continue
+        done[t]=min(1,(a-1)/.35)
+        for q in L:
+            P=np.array(q['px'],float);S=P[[11,12],:2].mean(0);h=P[[23,24],:2].mean(0);n_=S+(h-S)*a+(P[23:33,:2]-h)*a;P[23:33,:2]=n_;out=(n_[:,0]<0)|(n_[:,0]>W)|(n_[:,1]<0)|(n_[:,1]>H);P[23:33,2]*=np.where(out,.05,.75);q['px']=P.round(2).tolist()
+            # squeezed in the picture meant tipped towards the camera in space: a trunk seen at full length stands up. Head and arms keep the way they point
+            w=np.array(q['world'],float);v=(w[11]+w[12]-w[23]-w[24])/2;l=N(v);n_=v*np.array([1,1,1-done[t]]);w[:23]+=n_/(N(n_)+1e-9)*max(l,.46*done[t])-v;q['world']=w.round(4).tolist()
+    return done

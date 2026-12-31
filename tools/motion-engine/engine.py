@@ -4,7 +4,7 @@ import json
 import numpy as np
 import legs
 from refine import refine
-import choose,rigid,space,outline,brain,down,shots
+import choose,rigid,space,outline,brain,down,shots,match
 from mocapy.detect.mediapipe_detect import Detector
 import mocapy.solve.head as head
 from mocapy.pipeline import landmarks_to_bvh
@@ -219,6 +219,7 @@ def together(d):
         except Exception as e:r,BD,live,cam=None,[],[],None   # one unreadable shot must not cost the whole film
         S.append((a,b,r,BD,live,cam))
     return shots.join(d,S,fps,write,quat,brain.read,crowd,d['w'],d['h'])
+MIMIC=True
 def shot(d):
     """Everybody in one room: same camera, same floor, real distances, hits that land."""
     W,H=d['w'],d['h'];fps=d['fps']*d['slow'];Q=[];sw=[] if d.get('settled') or len(d['people'])<2 else choose.untangle([p['looks'] for p in d['people']],fps)
@@ -226,6 +227,8 @@ def shot(d):
         A,B=d['people'][a],d['people'][b]
         for k in('looks','hands','outline'):
             if A.get(k) and B.get(k):A[k],B[k]=A[k][:t]+B[k][t:],B[k][:t]+A[k][t:]
+    choose.adopt(d['people'],fps)
+    close=[choose.unsquash(p['looks'],fps,W,H) for p in d['people']]
     for p in d['people']:
         g=many(dict(p,w=W,h=H,around=[o['outline'] for o in d['people'] if o is not p and o.get('outline')]),W,H,fps);Q.append(g)
     live=[i for i,g in enumerate(Q) if g is not None and int((~g[1]['miss']).sum())>=4];out=[dict(tracked=0,total=len(p['looks'])) for p in d['people']]
@@ -240,22 +243,35 @@ def shot(d):
         w,M['world'],M['steady']=space.lift([w,M['world'],M['steady']],p,cam,fps)
         # first match the picture, then think: whatever comes after the brain may not lay the raw picture back over its answer
         w,_=refine(w,p['px'],np.where(p['state']==0,np.maximum(M['conf'],.6),np.minimum(M['conf'],.25)),fps,use=float(d.get('brain') is not False)*p['style'],win=0,tol=0)
-        w=know(w,M,p,d,fps);M['drawn']=drawn(w,p['px'],p['state'],p['style'],fps);M['use']=1. if d.get('brain') is False else 1-p['style']
+        w=know(w,M,p,d,fps);M['drawn']=drawn(w,p.get('film',p['px']),p['state'],p['style'],fps);M['use']=1. if d.get('brain') is False else 1-p['style']
         F=[(w[t],*f[1:]) for t,f in enumerate(F)]
         if cam.get('go'):   # from what the camera saw to the room that stands still
             tw=lambda A:space.stage.spin(A*[1,1,1],cam['go']['yaw'][:,None]);w=tw(w)
             for k in('world','steady'):M[k]=tw(M[k])
             F=[(w[t],np.c_[p['steadypx'][t]/[W,H],np.asarray(f[1])[:,2:]],*f[2:]) for t,f in enumerate(F)]
         r,info=one(dict(d['people'][i],w=W,h=H,fps=d['fps'],slow=d['slow']),(F,M),p['world'][:,[23,24]].mean(1)[:,[0,2]],p['metres'],True);r['px']=np.round(M['drawn'],1).tolist();out[i]=r;BD.append(space.Body(info['J'],info['M'],info['unit']));BD[-1].plant=info['plant']
+    AW=[]
+    for b,i in zip(BD,live):   # out of the picture: not enough of the body to go by, or a "body" of quite another size than a moment before
+        S=np.asarray(out[i]['state']);C=np.asarray(out[i]['conf']);U=np.asarray(out[i]['px'],float);k=[11,12,13,14,23,24];core=((S[:,k]==0)&(C[:,k]>.45)).sum(1);T=len(S);tr=np.linalg.norm((U[:,11]+U[:,12]-U[:,23]-U[:,24])/2,axis=1);AW.append((np.asarray(Q[i][1]['miss'])[:T]|(core<3),tr))
+    if len(BD)==2:   # both are filmed by one camera: when one looks half as big as he should next to the other, it is not him
+        r=np.log((AW[0][1]+1)/(AW[1][1]+1));ok=~AW[0][0]&~AW[1][0];r=r-np.median(r[ok] if ok.any() else r)
+        for k,(aw,_) in enumerate(AW):n=np.pad(close[live[1-k]],(0,len(aw)))[:len(aw)];aw|=(r*(1 if k else -1)>.5-.2*n)&~AW[1-k][0]
+    for k,(b,i) in enumerate(zip(BD,live)):
+        g=shots.bridge(b,AW[k][0],fps,BD[1-k] if len(BD)==2 else None)
+        for a,z in g:
+            for t in range(a,z):out[i]['state'][t]=[2]*33;P[k]['state'][t]=2
     E=space.meet(BD,P,cam,fps)
+    if MIMIC:
+        L=[[out[i][k] for i in live] for k in('px','state','conf')];match.CLOSE=[close[i] for i in live];cam,_,_=match.frame(BD,*L,cam,fps,W,H);match.aside(BD,*L,cam,fps,W,H);cam,_,_=match.frame(BD,*L,cam,fps,W,H);match.mimic(BD,*L,cam,E,fps)
     MS=[down.unpack(d['people'][i]['outline'],W,H)[0] if d['people'][i].get('outline') else None for i in live]
     for i,b in enumerate(BD):
         if MS[i]:down.lay(b,MS[i],[m for j,m in enumerate(MS) if j!=i and m],cam,W,H,fps,np.asarray(out[live[i]]['conf'],float))
     for i,b in enumerate(BD):
         o=min((x for j,x in enumerate(BD) if j!=i),key=lambda x:np.linalg.norm((x.at('hips')-b.at('hips'))[:,[0,2]],axis=1).mean(),default=None);k=P[i].get('style',0.);r=brain.read(b,o,[e for e in E if e['sure']!='miss'],i,fps);out[live[i]]['mind']=dict(fighter=round(k,2),knows=round(P[i].get('knows',0.),2),**r)
     for e in E:e['a'],e['b']=live[e['a']],live[e['b']]
+    cam,a,z=match.frame(BD,[out[i]['px'] for i in live],[out[i]['state'] for i in live],[out[i]['conf'] for i in live],cam,fps,W,H);cam['misfit']=[round(a,4),round(z,4)]
     for i,b in zip(live,BD):
         r=out[i];keep=[k for k,j in enumerate(b.J) if j[0]!='Site'];L=r['bvh'].splitlines();m=next(k for k,l in enumerate(L) if l.startswith('MOTION'));r['bvh']=write(L,m,b.M,fps);r['pos']=np.round(b.P[1:],3).tolist();r['q']=np.round(quat(b.G[:,keep])[1:],5).tolist();r['metre']=b.u;r['tall']=P[live.index(i)]['metres'];r['steps']=space.steps(b,fps)
-        a,z=b.at('hips'),None;r['px3']=np.round(space.project(cam,np.stack([b.at(b.J[k][0]) for k in keep],1)),1).tolist()
+        r['px3']=np.round(space.project(cam,np.stack([b.at(b.J[k][0]) for k in keep],1)),1).tolist()
     return dict(people=out,swaps=sw,camera=shots.plain(cam),hits=[{k:v for k,v in e.items()} for e in E],inside=crowd(BD)),BD,live,cam
 

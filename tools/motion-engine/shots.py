@@ -7,6 +7,22 @@ from rigid import runs
 SPIN=lambda X,a:np.stack([X[...,0]*np.cos(a)+X[...,2]*np.sin(a),X[...,1],-X[...,0]*np.sin(a)+X[...,2]*np.cos(a)],-1)
 STILL=1.2
 KEY=[('hips',3.),('leftUpperLeg',2.),('rightUpperLeg',2.),('leftUpperArm',2.),('rightUpperArm',2.),('head',1.),('leftFoot',1.),('rightFoot',1.),('leftHand',.4),('rightHand',.4)]
+def bridge(b,gone,fps,mate=None):
+    """Somebody who is out of the picture for a while keeps his distance and side from the other person, from where he was last seen to where he turns up again. The camera moves away from him, he does not ride along with it."""
+    T=len(b.P)-1;gone=np.asarray(gone)[:T].copy()
+    for a,z in runs(~gone):   # a glimpse between two gaps is mostly a mistake
+        if z-a<.3*fps and a>0 and z<T:gone[a:z]=True
+    G=[(a,z) for a,z in runs(gone) if z-a>=.25*fps and not(a==0 and z>=T)]
+    if not G:return []
+    J=b.J;root=next(q for q,j in enumerate(J) if j[1]<0);R=locals_(b);X=b.P[1:,root].copy();F=(mate.at('hips')/b.u*[1,0,1]) if mate is not None else np.zeros((T,3));X=X-F;e=max(1,int(.1*fps))
+    for a,z in G:
+        l,r=a-1-e if a>e else None,z+e if z+e<T else None;l=a-1 if a>0 and l is None else l;r=z if z<T and r is None else r
+        for t in range((l+1) if l is not None else 0,r if r is not None else T):
+            h=0. if r is None else 1. if l is None else (t-l)/(r-l);h=h*h*(3-2*h);p,q=(r if l is None else l),(l if r is None else r);Rn=slerp(R[p],R[q],np.full(len(J),h));X[t]=X[p]*(1-h)+X[q]*h
+            for i,j in enumerate(J):
+                if j[3]:c=b.col[i]+sum('pos' in z_ for z_ in j[3]);b.M[t+1,c:c+3]=b.e(Rn[i])
+            b.M[t+1,b.col[root]:b.col[root]+3]=X[t]+F[t]
+    b.fk();return G
 def split(d,cuts):
     n=len(d['people'][0]['looks']);e=[0,*[c for c in sorted(set(cuts)) if 0<c<n],n];o=[]
     for a,b in zip(e,e[1:]):
