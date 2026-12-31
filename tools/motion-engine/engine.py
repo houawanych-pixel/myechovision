@@ -4,7 +4,7 @@ import json
 import numpy as np
 import legs
 from refine import refine
-import choose,rigid,space,outline,brain
+import choose,rigid,space,outline,brain,down,shots
 from mocapy.detect.mediapipe_detect import Detector
 import mocapy.solve.head as head
 from mocapy.pipeline import landmarks_to_bvh
@@ -211,6 +211,15 @@ def crowd(BD):
     I=[space.inside(BD[i],BD[j]) for i in range(len(BD)) for j in range(len(BD)) if i!=j];w=np.stack([x[0] for x in I]);k=w.argmax(0);t=np.arange(w.shape[1]);p=np.stack([x[2] for x in I])[k,t]
     return np.round(np.c_[w[k,t],p],3).tolist()
 def together(d):
+    """One shot, or many: a film that jumps between cameras is solved shot by shot and laid into one room."""
+    if not d.get('cuts'):return shot(d)[0]
+    fps=d['fps']*d['slow'];S=[]
+    for a,b,q in shots.split(d,d['cuts']):
+        try:r,BD,live,cam=shot(q) if b-a>=max(6,.2*fps) else (None,[],[],None)
+        except Exception as e:r,BD,live,cam=None,[],[],None   # one unreadable shot must not cost the whole film
+        S.append((a,b,r,BD,live,cam))
+    return shots.join(d,S,fps,write,quat,brain.read,crowd,d['w'],d['h'])
+def shot(d):
     """Everybody in one room: same camera, same floor, real distances, hits that land."""
     W,H=d['w'],d['h'];fps=d['fps']*d['slow'];Q=[];sw=[] if d.get('settled') or len(d['people'])<2 else choose.untangle([p['looks'] for p in d['people']],fps)
     for t,a,b in sw:
@@ -220,7 +229,7 @@ def together(d):
     for p in d['people']:
         g=many(dict(p,w=W,h=H,around=[o['outline'] for o in d['people'] if o is not p and o.get('outline')]),W,H,fps);Q.append(g)
     live=[i for i,g in enumerate(Q) if g is not None and int((~g[1]['miss']).sum())>=4];out=[dict(tracked=0,total=len(p['looks'])) for p in d['people']]
-    if not live:return dict(people=out,swaps=sw)
+    if not live:return dict(people=out,swaps=sw),[],[],None
     P=[dict(px=Q[i][1]['px'],Q=Q[i][1]['steady'],state=Q[i][1]['state'],size=Q[i][1]['size']) for i in live];cam=space.room(P,W,H,fps,d.get('fov') or (56. if H>W else 48.),d.get('track'))
     sty=[brain.style(Q[i][1]['steady']) for i in live]
     for p,s in zip(P,sty):p['style']=max(s,.9*max(sty))   # it takes two to fight
@@ -239,12 +248,14 @@ def together(d):
             F=[(w[t],np.c_[p['steadypx'][t]/[W,H],np.asarray(f[1])[:,2:]],*f[2:]) for t,f in enumerate(F)]
         r,info=one(dict(d['people'][i],w=W,h=H,fps=d['fps'],slow=d['slow']),(F,M),p['world'][:,[23,24]].mean(1)[:,[0,2]],p['metres'],True);r['px']=np.round(M['drawn'],1).tolist();out[i]=r;BD.append(space.Body(info['J'],info['M'],info['unit']));BD[-1].plant=info['plant']
     E=space.meet(BD,P,cam,fps)
+    MS=[down.unpack(d['people'][i]['outline'],W,H)[0] if d['people'][i].get('outline') else None for i in live]
+    for i,b in enumerate(BD):
+        if MS[i]:down.lay(b,MS[i],[m for j,m in enumerate(MS) if j!=i and m],cam,W,H,fps,np.asarray(out[live[i]]['conf'],float))
     for i,b in enumerate(BD):
         o=min((x for j,x in enumerate(BD) if j!=i),key=lambda x:np.linalg.norm((x.at('hips')-b.at('hips'))[:,[0,2]],axis=1).mean(),default=None);k=P[i].get('style',0.);r=brain.read(b,o,[e for e in E if e['sure']!='miss'],i,fps);out[live[i]]['mind']=dict(fighter=round(k,2),knows=round(P[i].get('knows',0.),2),**r)
     for e in E:e['a'],e['b']=live[e['a']],live[e['b']]
     for i,b in zip(live,BD):
         r=out[i];keep=[k for k,j in enumerate(b.J) if j[0]!='Site'];L=r['bvh'].splitlines();m=next(k for k,l in enumerate(L) if l.startswith('MOTION'));r['bvh']=write(L,m,b.M,fps);r['pos']=np.round(b.P[1:],3).tolist();r['q']=np.round(quat(b.G[:,keep])[1:],5).tolist();r['metre']=b.u;r['tall']=P[live.index(i)]['metres'];r['steps']=space.steps(b,fps)
         a,z=b.at('hips'),None;r['px3']=np.round(space.project(cam,np.stack([b.at(b.J[k][0]) for k in keep],1)),1).tolist()
-    if cam.get('go'):cam=dict(cam,go={k:(np.round(v,5).tolist() if k!='err' else v) for k,v in cam['go'].items()})
-    return dict(people=out,swaps=sw,camera=cam,hits=[{k:v for k,v in e.items()} for e in E],inside=crowd(BD))
+    return dict(people=out,swaps=sw,camera=shots.plain(cam),hits=[{k:v for k,v in e.items()} for e in E],inside=crowd(BD)),BD,live,cam
 

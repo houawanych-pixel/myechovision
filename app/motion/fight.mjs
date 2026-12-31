@@ -9,7 +9,7 @@ export const mean = (p, ix) => ix.reduce((s, i) => [s[0] + p[i][0] / ix.length, 
 export const reach = p => { const l = (a, b) => dist(p[a], p[b]); return 2.05 * (Math.max(l(11, 23), l(12, 24)) * .95 + (Math.max(l(23, 25), l(24, 26)) + Math.max(l(25, 27), l(26, 28))) * .62) };
 export const bounds = p => { const q = [0, ...BODY].map(i => p[i]), X = q.map(v => v[0]), Y = q.map(v => v[1]); return [Math.min(...X), Math.min(...Y), Math.max(...X), Math.max(...Y)] };
 const lin = v => (v /= 255) > .04045 ? ((v + .055) / 1.055) ** 2.4 : v / 12.92, fl = t => t > .008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116;
-const lab = (r, g, b) => { r = lin(r); g = lin(g); b = lin(b); const x = fl((.4124 * r + .3576 * g + .1805 * b) / .9505), y = fl(.2126 * r + .7152 * g + .0722 * b), z = fl((.0193 * r + .1192 * g + .9505 * b) / 1.089); return [2.55 * (116 * y - 16), 500 * (x - y), 200 * (y - z)] };
+export const lab = (r, g, b) => { r = lin(r); g = lin(g); b = lin(b); const x = fl((.4124 * r + .3576 * g + .1805 * b) / .9505), y = fl(.2126 * r + .7152 * g + .0722 * b), z = fl((.0193 * r + .1192 * g + .9505 * b) / 1.089); return [2.55 * (116 * y - 16), 500 * (x - y), 200 * (y - z)] };
 const median = a => a.sort((x, y) => x - y)[a.length >> 1];
 
 export class FightTracker {

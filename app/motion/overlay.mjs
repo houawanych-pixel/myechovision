@@ -37,7 +37,9 @@ export function notes(x, p, f, k, colour, on, hits = []) {
 }
 
 // ---- the real floor in the film's own perspective: half a metre a tile, zero in the middle of the fight. It stays put while the camera turns
+export function shotAt(cam, f) { const S = cam.shots; if (!S) return null; let k = 0; while (k + 1 < S.length && f >= S[k + 1].t0) k++; return S[k] }
 export function onFilm(cam, X, f) { // a place in the room (metres) to a point of the film
+  const sh = shotAt(cam, f); if (sh) { const x = X[0] - sh.move[0], z = X[2] - sh.move[2], c = Math.cos(sh.turn), s = Math.sin(sh.turn); return onFilm(sh.cam, [x * c - z * s, X[1], x * s + z * c], Math.max(0, Math.min(sh.t1, f) - sh.t0)) }
   const g = cam.go, i = g ? Math.min(g.yaw.length - 1, Math.max(0, f)) : 0, x0 = X[0] + cam.mid[0] - (g ? g.at[i][0] : 0), z0 = -(X[2] + cam.mid[2]) - (g ? g.at[i][1] : 0), a = g ? g.yaw[i] : 0, c = Math.cos(a), s = Math.sin(a), x = x0 * c - z0 * s, z = x0 * s + z0 * c, d = cam.h - X[1] - cam.mid[1], ct = Math.cos(cam.tilt), st = Math.sin(cam.tilt), far = d * st + z * ct; if (far < .15) return null;
   let u = cam.f * x / far, v = cam.f * (d * ct - z * st) / far; if (g) { const [r, e, up] = g.sim[i], k = Math.exp(e), C = Math.cos(r), S = Math.sin(r);[u, v] = [k * (C * u - S * v), k * (S * u + C * v) + up] } return [cam.cx + u, cam.cy + v];
 }

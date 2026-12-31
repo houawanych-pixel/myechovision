@@ -77,3 +77,11 @@ Fighter brain, 30 Dec (brain.py, memory fighters.npz made by teach.py from 29 CM
 - Tried and dropped, no gain: folding elbows to the library's bend, distrusting unsure or short-looking arms.
 - Left: seen arms still about 10 degrees too open from above.
 - Viewer: Arms switch, on by itself in From above (right thick yellow, left thin white).
+
+## Lying down, film cameras, cuts (30 Dec, evening)
+- `down.py`: on the back, the joint tracker is worthless (it never saw people lying down) but the outline is good. Hips and both legs are fitted to the outline on the real floor through the film's camera. Rules: knee is the high point, kneecap up or outward, feet rolled outward. Where the tracker is sure of a leg it is listened to. It steps in only when it explains the outline clearly better. Fight clip: outline misfit 0.72 to 0.03. Known-answer knockdowns: leg direction error about 10% lower, mixed per clip. Face down is left alone.
+- `shots.py`: `cuts` in the input splits the film. Every shot is solved with its own camera, then turned and slid on the floor so that the fighters stand and face the same way across the cut (still, upright points count most). Known cameras, a cut every 2 s, up to 115 degrees apart: most within 15 degrees, late shots drift to about 20, look-alikes 42 at worst. Errors add up from cut to cut.
+- `cuts.mjs` finds cuts (tiles of the old picture that can still be found). `People.recut` searches the whole picture again and tells people apart by clothes (`dress`).
+- Camera output has `shots` [{t0,t1,cam,turn,move,gap}]; ask `overlay.shotAt`.
+- Viewer: Film camera, Fight and cameras. Like the film follows the cuts.
+- Limits: dissolves are not found, a jump zoom from the same camera may be missed, action skipped by an edit is carried as if it went straight on.
