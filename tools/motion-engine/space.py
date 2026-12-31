@@ -274,6 +274,24 @@ ANKLE=.095
 G9=9.81
 WT=[('hips',.24),('chest',.30),('head',.08),('leftLowerArm',.05),('rightLowerArm',.05),('leftUpperLeg',.05),('rightUpperLeg',.05),('leftLowerLeg',.06),('rightLowerLeg',.06),('leftFoot',.03),('rightFoot',.03)]
 def balance(b):return sum(w*b.at(n) for n,w in WT if n in b.ix)/sum(w for n,w in WT if n in b.ix)
+def leap(b,p,fps):
+    """How high somebody jumps. The tracker gives a pose without a height, so a jump came out as legs tucked up under hips that stay where they are. While neither foot stands, the film says how far the hips went up; what it says has to fit a throw and a fall."""
+    T=len(b.P)-1;pl=getattr(b,'plant',None);o=[]
+    if pl is None or p.get('world') is None:return o
+    Y=np.asarray(p['world'])[:T,[23,24],1].mean(1);st=np.asarray(p['state'])[:T];sg=1;hip=b.at('hips')[:,1].copy();no=~(np.asarray(pl[0])[:T].astype(bool)|np.asarray(pl[1])[:T].astype(bool));v=b.at('chest')-b.at('hips');up=v[:,1]/(np.linalg.norm(v,axis=1)+1e-9);L=np.minimum(b.at('leftFoot')[:,1],b.at('rightFoot')[:,1])
+    if np.corrcoef(Y,-np.asarray(p['px'])[:T,[23,24],1].mean(1))[0,1]<0:Y=-Y;sg=-1
+    A=sg*np.asarray(p['world'])[:T,[27,28],1].min(1) if sg>0 else (-np.asarray(p['world'])[:T,[27,28],1]).min(1);cand=[]
+    for x,y in runs(no):   # from when the lower foot really leaves the floor in the film until it is back
+        if x<2 or y>T-3:continue
+        n=max(2,int(.07*fps));s=np.arange(x,y);off=A[x:y]-np.interp(s,[x-1,y],[np.median(A[max(0,x-n):x]),np.median(A[y:y+n])])>.06;r=runs(off)
+        if r:u,w=max(r,key=lambda q:q[1]-q[0]);cand.append((max(2,x+u-1),min(T-3,x+w+1)))
+    for x,y in cand:
+        D=(y-x)/fps
+        if x<2 or y>T-3 or not .2<=D<=1. or up[x:y].min()<.5 or (st[x:y][:,[23,24]]>0).mean()>.3:continue
+        n=max(2,int(.07*fps));s=(np.arange(x,y)-x+1)/(y-x+1);e=lambda q:q[x:y]-(np.median(q[max(0,x-n):x+1])*(1-s)+np.median(q[y-1:y+n])*s);q=4*s*(1-s);film=e(Y);own=e(hip);h=float((film*q).sum()/(q@q));f=film-h*q;fit=1-(f@f)/(film@film+1e-9)
+        if h<.2 or fit<.7:continue
+        h=min(h,G9*(D*1.1)**2/8);d=np.zeros((T,3));d[x:y,1]=np.maximum(h*q-own,0);d[:,1]=soft(d[:,1],max(1,.05*fps));b.shift(d);o.append((int(x),int(y)-1,round(h,2),round(float(fit),2)))
+    b.leaps=o;return o
 def physics(b,state,fps):
     """Weight is real. Nobody hangs in the air: with both feet up the body is thrown and falls back, or it was never up. Nobody drops faster than gravity pulls."""
     T=len(b.P)-1;st=np.asarray(state)[:T];L,R=b.at('leftFoot')[:,1],b.at('rightFoot')[:,1];low=np.minimum(L,R);hip=b.at('hips')[:,1];v=b.at('chest')-b.at('hips');up=v[:,1]/(np.linalg.norm(v,axis=1)+1e-9)>.75;tall=np.median(hip);flat=v[:,1]/(np.linalg.norm(v,axis=1)+1e-9)<.5;fly=np.zeros(T,bool);dn=np.zeros(T);out=[]
@@ -284,6 +302,9 @@ def physics(b,state,fps):
         falls=flat[x:min(T,y+int(.35*fps))].any()
         if real:fly[x:y]=True;out.append((int(x),int(y)-1,round(float(c),2)))
         elif falls or up[x:y].mean()>.5 or hip[x:y].max()<tall:dn[x:y]=low[x:y]-ANKLE
+    for x,y,*_ in getattr(b,'leaps',None) or []:   # the film showed this one
+        dn[x:y+1]=0;a_=[t for t in range(x,y+1) if low[t]>ANKLE+.02];
+        if a_:fly[a_[0]:a_[-1]+1]=True
     if dn.max()>0:   # it was only a bad guess of the height: put the lower foot back on the floor
         d=np.zeros((T,3));d[:,1]=-np.minimum(soft(dn,.12*fps)*1.02,np.maximum(low-ANKLE+.01,0));b.shift(d)
     C=balance(b);y=C[:,1];k=G9/fps**2;D2=np.diff(np.eye(T),2,axis=0);air=np.array([fly[t:t+3].all() for t in range(T-2)]) if T>2 else np.zeros(0,bool)
@@ -358,7 +379,7 @@ def meet(BD,P,cam,fps):
                 if w.max()<=0:continue
                 o=o*[1,0,1];l=np.linalg.norm(o,axis=1);sep=(BD[i].at('hips')-BD[j].at('hips'))*[1,0,1];o=np.where(l[:,None]>.3,o,sep);s=(o*sep).sum(1)<0;o[s]=sep[s];o=o/(np.linalg.norm(o,axis=1,keepdims=True)+1e-9)
                 r=max(2,int(.2*fps));f=np.pad(w,r,mode='edge');f=np.array([f[t:t+2*r+1].max() for t in range(T)]);d=soft(o,.5*fps)*soft(np.minimum(f,.22),.45*fps)[:,None]*.8;BD[i].shift(.5*d);BD[j].shift(-.5*d)
-    for b,p_ in zip(BD,P):physics(b,p_['state'],fps);ground(b,fps)
+    for b,p_ in zip(BD,P):leap(b,p_,fps);physics(b,p_['state'],fps);ground(b,fps)
     # feet that stood still before everyone was moved into place stand still again
     ez=max(2,int(.17*fps))
     for b in BD:

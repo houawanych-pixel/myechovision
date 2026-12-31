@@ -25,6 +25,7 @@ def unbias(fl,b):
     hi=80.;s=np.clip((fl-b)/(hi-b),0,1);low=3*np.clip(fl/b,0,1)
     return np.where(fl>=hi,fl,np.where(fl<=b,low,3+(hi-3)*(s+(s*(1-s)**2)*((hi-b)/(hi-3)-1))))
 BEND=.6
+ARC=(.08,.12)
 NOD=.1
 def part(R,k):
     """A fraction k of a rotation."""
@@ -178,7 +179,7 @@ def clean(J,M,fps,track,size,aim=None,head=None,room=None):
                 num[t]+=q*e(min(max(t,x),y-1));den[t]+=q
         tg=ank+num/np.maximum(den,1)[:,None];tg[:,1]=np.maximum(tg[:,1],-l['so'])
         # calm the free foot without touching the pinned one
-        w=np.clip(smooth((~l['plant']).astype(float),5)*1.6-.3,0,1)[:,None];w[l['plant']]=0
+        w=np.clip(smooth((~l['plant']).astype(float),5)*1.6-.3,0,1)[:,None];w[l['plant']]=0;l['free']=w[:,0]
         tg=tg*(1-w)+smooth(tg,max(3,int(fps*.17)))*w;tg[:,1]=np.maximum(tg[:,1],-l['so']);return tg
     for l in legs:l['spot']=(l['ank']+sh)[:,[0,2]];l['tg']=targets(l,sh)
     # hip height follows from the planted legs: high enough that each knee has the bend it should have
@@ -194,8 +195,11 @@ def clean(J,M,fps,track,size,aim=None,head=None,room=None):
     M=M.copy();M[0,1]-=floor0;M[1:,:3]=root
     for l in legs:
         a,b,c=l['a'],l['b'],l['c'];par=J[a][1];hp=P[1:,a]+sh
+        # calming the path of a foot that swings fast cuts the corner of its arc and pulls it towards the hip: the knee would bend in a leg the film shows straight.
+        # A foot well off the floor keeps the reach it was seen with
+        air=l['free']*np.clip(((l['tg'][:,1]+l['so'])/ht-ARC[0])/ARC[1],0,1)
         for t in range(F):
-            v=l['tg'][t]-hp[t];ds=np.clip(np.linalg.norm(v),abs(l['L1']-l['L2'])*1.05,(l['L1']+l['L2'])*.9995);u=unit(v)
+            v=l['tg'][t]-hp[t];n_=np.linalg.norm(v);v=v*(1+air[t]*max(0,l['dist'][t]/max(n_,1e-6)-1));ds=np.clip(np.linalg.norm(v),abs(l['L1']-l['L2'])*1.05,(l['L1']+l['L2'])*.9995);u=unit(v)
             po=l['pole'][t]-u*(l['pole'][t]@u)
             fw=l['foot'][t]@J[l['d']][2];fw=fw-u*(fw@u);po=unit(po)*min(np.linalg.norm(po)/(.12*l['L1']),1)+unit(fw)*max(0,1-np.linalg.norm(po)/(.12*l['L1']))
             po=unit(po-u*(po@u));ca=np.clip((l['L1']**2+ds*ds-l['L2']**2)/(2*l['L1']*ds),-1,1);kn=hp[t]+l['L1']*(u*ca+po*np.sqrt(1-ca*ca));an=hp[t]+u*ds

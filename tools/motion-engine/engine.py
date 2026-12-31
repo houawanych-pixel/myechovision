@@ -18,8 +18,9 @@ def level(fr):
 
 head._PITCH-=.4   # the face points sit about 23 degrees low when read from the 3D landmarks; measured on known heads
 
-def legs_hidden(F):
-    """Were the legs outside the picture (or hidden) for most of the clip?"""
+def legs_hidden(F,film=None,H=1):
+    """Were the legs outside the picture (or hidden) for most of the clip? Asked of the film itself: in the steadied picture of a moving camera the feet can be anywhere."""
+    if film is not None:return np.mean([film[i,27:29,1].min()>.97*H or f[3][25:29].max()<.35 for i,f in enumerate(F) if f])>.6
     v=[f[1][27:29,1].min()>.97 or f[3][25:29].max()<.35 for f in F if f];return np.mean(v)>.6
 
 def stand(F,W,H,fps):
@@ -170,7 +171,7 @@ def one(d,got_=None,room=None,metres=1.7,raw_=False):
         F.append((wo,raw,{n:place(prep._prep_hand(np.array(f[n],float),n,ts)).tolist() for n in('Left','Right') if f.get(n)},vis))
     got=sum(f is not None for f in F) if M is None else int((~M['miss']).sum())
     if got<4:return dict(tracked=got,total=len(F))
-    no_legs=bool(legs_hidden(F))
+    no_legs=bool(legs_hidden(F,None if M is None else M['px'],H))
     aim=tidy(F,W,H,fps,M is not None,1. if M is None else M.get('use',1.))
     if no_legs:
         stand(F,W,H,fps);t_=[i for i,f in enumerate(F) if f];aim=np.stack([np.stack([np.interp(np.arange(len(F)),t_,[F[i][0][j,c] for i in t_]) for c in range(3)],1) for j in range(33)],1)
@@ -228,6 +229,7 @@ def shot(d):
         for k in('looks','hands','outline'):
             if A.get(k) and B.get(k):A[k],B[k]=A[k][:t]+B[k][t:],B[k][:t]+A[k][t:]
     choose.adopt(d['people'],fps)
+    if len(d['people'])>1:choose.taken(d['people'],int(fps))
     close=[choose.unsquash(p['looks'],fps,W,H) for p in d['people']]
     for p in d['people']:
         g=many(dict(p,w=W,h=H,around=[o['outline'] for o in d['people'] if o is not p and o.get('outline')]),W,H,fps);Q.append(g)
@@ -242,8 +244,8 @@ def shot(d):
         for k in('world','steady'):M[k]=space.steer(M[k],p['px'],cam['f'],cam['cx'])
         w,M['world'],M['steady']=space.lift([w,M['world'],M['steady']],p,cam,fps)
         # first match the picture, then think: whatever comes after the brain may not lay the raw picture back over its answer
-        w,_=refine(w,p['px'],np.where(p['state']==0,np.maximum(M['conf'],.6),np.minimum(M['conf'],.25)),fps,use=float(d.get('brain') is not False)*p['style'],win=0,tol=0)
-        w=know(w,M,p,d,fps);M['drawn']=drawn(w,p.get('film',p['px']),p['state'],p['style'],fps);M['use']=1. if d.get('brain') is False else 1-p['style']
+        w,_=refine(w,p['px'],np.where(p['state']==0,np.maximum(M['conf'],.6),np.minimum(M['conf'],.25)),fps,use=1. if cam.get('go') else float(d.get('brain') is not False)*p['style'],win=0,tol=0)
+        w=know(w,M,p,d,fps);w,_=choose.honest(w,p['state'],M['conf'],fps,raw=M['raw'],size=M['size']);M['drawn']=drawn(w,p.get('film',p['px']),p['state'],p['style'],fps);M['use']=0. if cam.get('go') else 1. if d.get('brain') is False else 1-p['style']   # a camera that moves: only the film itself has limbs at their true slant, the steadied picture stretches whoever is far off to the side
         F=[(w[t],*f[1:]) for t,f in enumerate(F)]
         if cam.get('go'):   # from what the camera saw to the room that stands still
             tw=lambda A:space.stage.spin(A*[1,1,1],cam['go']['yaw'][:,None]);w=tw(w)

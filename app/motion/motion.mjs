@@ -13,12 +13,14 @@ import { saved, remember, toProfile, check } from './profiles.mjs?v=1';
 import * as OV from './overlay.mjs?v=4';
 import { loadPose } from './pose.mjs?v=4';
 import { Cuts } from './cuts.mjs?v=2';
-import { People } from './people.mjs?v=6';
+import { People } from './people.mjs?v=7';
+import { filmRate, workRate } from './rate.mjs?v=1';
 import { Stage } from './stage.mjs?v=1';
 import { STYLES, record, grow } from './hair.mjs?v=1';
 import * as COACH from './coach.mjs?v=2';
 import { FightTracker } from './fight.mjs?v=3';
-const $ = i => document.getElementById(i), COL = ['#ff4b4b', '#3d8bff', '#35c26b', '#f0b429'], NAME = ['Red', 'Blue', 'Green', 'Yellow'], MOST = 4, HANDSTEP = 4, four = v => [0, 1, 2, 3].map(() => v), FPS = 30, MAXS = 20;
+const $ = i => document.getElementById(i), COL = ['#ff4b4b', '#3d8bff', '#35c26b', '#f0b429'], NAME = ['Red', 'Blue', 'Green', 'Yellow'], MOST = 4, HANDSTEP = 4, four = v => [0, 1, 2, 3].map(() => v), MAXS = 20;
+let FPS = 30; // how many pictures a second are looked at: the film's own speed when that is slower
 const CHARS = [['man', 'Mannequin', 'assets/rigs/mannequin-man.glb'], ['woman', 'Woman mannequin', 'assets/rigs/mannequin-woman.glb'], ['stick', 'Stick figure'], ['hova', 'Hova', 'assets/rigs/hova.glb'], ['judy', 'Judy', 'assets/rigs/judy.glb'], ['tack', 'Tack', 'assets/rigs/tack.glb']];
 let url = null, dur = 0, boxes = [], drag = null, run = 0, people = [], cur = 0, char = four('man'), own = four(null), hand = four('auto'), clipTime = [0, 0];
 const show = n => { for (let i = 1; i < 6; i++) $('s' + i).hidden = i !== n; $('again').hidden = n === 1 || n === 2; if (n !== 5) $('rv').pause(); scrollTo(0, 0) };
@@ -30,7 +32,7 @@ function drop() { run++; closeFix(); session = null; edits = []; for (const k of
 $('again').onclick = () => { drop(); fail(); $('file').value = ''; show(1) };
 $('file').onchange = e => { const f = e.target.files[0]; if (f) openClip(f) };
 async function openClip(blob) {
-  drop(); fail(); url = URL.createObjectURL(blob); const v = $('v'); v.src = url;
+  drop(); fail(); const speed = await filmRate(blob); FPS = workRate(speed); url = URL.createObjectURL(blob); const v = $('v'); v.src = url;
   const ok = await new Promise(r => { v.onloadeddata = () => r(true); v.onerror = () => r(false); setTimeout(() => r(v.readyState > 1), 15000) });
   if (!ok || !v.videoWidth) { drop(); show(1); return fail('This browser could not open that video. Try an MP4.') }
   if (!isFinite(v.duration)) { v.currentTime = 1e7; await new Promise(r => { v.ondurationchange = () => isFinite(v.duration) && r(); setTimeout(r, 4000) }) } // screen recordings arrive without a length
@@ -67,7 +69,7 @@ $('c').onpointermove = e => { if (drag) { [drag[2], drag[3]] = pt(e); draw() } }
 let tracker = null, worker = null, jobs = new Map(), jid = 0;
 const script = src => new Promise((r, j) => { const s = document.createElement('script'); s.src = src; s.onload = r; s.onerror = () => j(Error('The tracker could not be downloaded. Check your connection.')); document.head.append(s) });
 async function getTracker() { if (tracker) return tracker; if (!window.Holistic) await script('vendor/holistic/holistic.js'); const h = new window.Holistic({ locateFile: f => 'vendor/holistic/' + f }); h.setOptions({ modelComplexity: 1, smoothLandmarks: false, minDetectionConfidence: .5, minTrackingConfidence: .5 }); await h.initialize(); return tracker = h }
-function getWorker() { if (worker) return worker; worker = new Worker(new URL('worker.js?v=18', import.meta.url), { type: 'module' }); worker.onmessage = e => { const d = e.data; if (d.fail) { jobs.forEach(j => j.no(Error('The motion engine could not start: ' + d.fail))); jobs.clear(); worker = null; return } const j = jobs.get(d.id); if (!j) return; jobs.delete(d.id); d.error ? j.no(Error(d.error)) : j.ok(JSON.parse(d.result)) }; worker.onerror = e => { jobs.forEach(j => j.no(Error('The motion engine stopped: ' + (e.message || 'out of memory')))); jobs.clear(); worker = null }; return worker }
+function getWorker() { if (worker) return worker; worker = new Worker(new URL('worker.js?v=19', import.meta.url), { type: 'module' }); worker.onmessage = e => { const d = e.data; if (d.fail) { jobs.forEach(j => j.no(Error('The motion engine could not start: ' + d.fail))); jobs.clear(); worker = null; return } const j = jobs.get(d.id); if (!j) return; jobs.delete(d.id); d.error ? j.no(Error(d.error)) : j.ok(JSON.parse(d.result)) }; worker.onerror = e => { jobs.forEach(j => j.no(Error('The motion engine stopped: ' + (e.message || 'out of memory')))); jobs.clear(); worker = null }; return worker }
 const solve = o => new Promise((ok, no) => { const id = ++jid; jobs.set(id, { ok, no }); getWorker().postMessage({ id, text: JSON.stringify(o) }) });
 $('cancel').onclick = () => { run++; show(3); fit() };
 $('go').onclick = async () => {

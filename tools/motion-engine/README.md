@@ -99,3 +99,15 @@ Fighter brain, 30 Dec (brain.py, memory fighters.npz made by teach.py from 29 CM
 - `strike.py`: a round kick comes from the side of the kicking leg and stays on the outside of the near leg or the trunk; no crossing to the inside. Only where in and out lies along the line of sight; where the film shows it the film wins. When it lands it touches.
 - `give`: hips of the one who is hit move 2 to 4.5 cm away from the kick and back within a third of a second, planted feet stay. This is a made movement, sized by the speed of the kick, not measured from the film.
 - Fight clip: 3 of 10 foot kicks crossed inside before, 0 now. Known fights: foot error 19.4 to 20.2 cm, so no gain there.
+
+## Second real film (31 Dec): a crowd, a dozen cuts, a third man
+An AI-made fight clip: 24 pictures a second, black bars, spectators and guards behind the fighters, two shots of a man in a white suit. What it broke and what fixed it:
+- **Legs thrown away while the camera pans.** `legs_hidden` asked the steadied picture whether the feet were in view. It asks the film now (`engine.py`).
+- **High kicks flattened.** With a moving camera limbs were matched to the steadied picture, which stretches whoever is far to the side. They are matched to the film only (`M['use']=0` when `cam['go']`).
+- **Fast legs bent.** Calming the path of a swinging foot cut the corner of its arc. A foot in the air keeps the reach it was seen with (`legs.ARC`). No change on captured boxers; two scripted round kicks 2 to 3 cm worse.
+- **Punches nobody threw.** Her leg landing on him was read as his arm, by a tracker that was sure of it. `choose.taken`: forearm along the other one's raised leg, or an arm longer than an arm, is not seen. `choose.honest`: an arm out of sight does not strike; away-and-back within 0.13 s, or half sure and somewhere else every frame, is not seen either. On the Muay Thai film three invented strikes of 7 are gone, the four real ones stay. Captured boxers' arms 19.3 to 18.7 degrees. `lab/fake.py` lists strikes, `lab/fakesee.py` lays them over the film.
+- **Jumps.** The tracker gives no height, so a flying kick became legs tucked under hips that stay. `space.leap`: while the lower foot is off the floor in the film, the hips rise as the film shows, if it fits a throw and a fall. Her flying kick: 48 cm, body 297 to 30 pixels off. Hops under 20 cm are left out (one false one of 19 cm in the practice fights).
+- **The crowd** (`people.mjs`): the first clear views of the clothes stay in memory for good; size is judged by the face, because a close-up squeezes the body; someone half as big as the other fighter, or in other clothes three checks running, is dropped and searched again; a big person in the right clothes takes a name back.
+- **Film speed** (`rate.mjs`): read from the file. 24 or 25 a second is worked at that speed, no repeated pictures.
+
+Still wrong: a guard in black is taken for the man in black in a tight shot that shows mostly arms; faces that fill the picture give no body; black bars are not cut off (the fight was tested on a cropped copy, so feet at a bar may read as seen); cameras after very short shots can point the wrong way.

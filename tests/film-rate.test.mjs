@@ -1,0 +1,5 @@
+import test from 'node:test'; import assert from 'node:assert'; import { rateOf, workRate } from '../app/motion/rate.mjs';
+const box = (t, ...c) => { const b = Buffer.concat(c), h = Buffer.alloc(8); h.writeUInt32BE(b.length + 8); h.write(t, 4); return Buffer.concat([h, b]) }, u32 = (...v) => { const b = Buffer.alloc(4 * v.length); v.forEach((x, i) => b.writeUInt32BE(x, 4 * i)); return b };
+const film = (scale, ...stts) => { const m = box('trak', box('mdia', box('mdhd', u32(0, 0, 0, scale, 0, 0)), box('hdlr', u32(0, 0), Buffer.from('vide'), u32(0, 0, 0)), box('minf', box('stbl', box('stts', u32(0, stts.length / 2, ...stts)))))); return new DataView(m.buffer, m.byteOffset, m.byteLength) };
+test('reads how many pictures a second a film has', () => { assert.equal(rateOf(film(12288, 968, 512)), 24); assert.equal(rateOf(film(30, 100, 1)), 30) });
+test('a film without a steady rhythm keeps the normal speed', () => { assert.equal(rateOf(film(1000, 10, 33, 10, 34, 10, 50)), 0); assert.equal(workRate(0), 30); assert.equal(workRate(60), 30); assert.equal(workRate(24), 24) });

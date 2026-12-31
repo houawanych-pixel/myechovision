@@ -227,3 +227,65 @@ def unsquash(looks,fps,W,H):
             # squeezed in the picture meant tipped towards the camera in space: a trunk seen at full length stands up. Head and arms keep the way they point
             w=np.array(q['world'],float);v=(w[11]+w[12]-w[23]-w[24])/2;l=N(v);n_=v*np.array([1,1,1-done[t]]);w[:23]+=n_/(N(n_)+1e-9)*max(l,.46*done[t])-v;q['world']=w.round(4).tolist()
     return done
+
+LEAN_=.075;WIN=2;LONG=.43;GUARD=.68   # an arm held in guard reaches this much of its length: less is never a strike
+def taken(people,fps):
+    """An arm that lies along the other one's leg, elbow and wrist both, is that leg: a kick that lands was read as a punch thrown by whoever is hit. So is an arm longer than an arm can be. Those readings count as not seen."""
+    N=np.linalg.norm;T=min(len(p['looks']) for p in people);hit=0;own=[]
+    med=lambda L:np.median([np.array(q['px'],float) for q in L],0) if L else None;tr=lambda P:N(P[[11,12],:2].mean(0)-P[[23,24],:2].mean(0))
+    M=[[med(p['looks'][t]) for t in range(T)] for p in people]
+    for m in M:
+        x=np.array([tr(P) if P is not None else np.nan for P in m])/.3;own.append([np.nanmax([x[t],np.nanmedian(x[max(0,t-fps):t+fps+1])]) if P is not None else 1. for t,P in enumerate(m)] if np.isfinite(x).any() else [1.]*T)
+    def seg(p,a,b):
+        d=b-a;return N(p-a-d*np.clip((p-a)@d/(d@d+1e-6),0,1))
+    for k,p in enumerate(people):
+        for t in range(T):
+            # her leg as anybody saw it now or a few frames away: in the very frames where it is taken for an arm, it is missing on its owner
+            LG=[]
+            for j,o in enumerate(people):
+                if j==k:continue
+                for v in range(max(0,t-WIN),min(T,t+WIN+1)):
+                    for q in o['looks'][v] or []:
+                        O=np.array(q['px'],float)
+                        for h in(0,1):
+                            if min(O[25+h,2],O[27+h,2])>=.5 and min(O[27+h,1],O[25+h,1])<O[23+h,1]+.12*own[k][t]:LG.append((O[[23+h,25+h,27+h,31+h],:2]))
+            for q in p['looks'][t] or []:
+                P=np.array(q['px'],float);z=own[k][t];ch=False
+                for i in(0,1):
+                    sh,e,w=P[11+i,:2],P[13+i,:2],P[15+i,:2];bad=N(w-e)+N(e-sh)>LONG*z*1.15 and N(w-sh)>LONG*z
+                    if not bad and LG:
+                        for O in LG:   # the leg is up where the arm is; elbow and wrist both on it
+                            on=lambda v:min(seg(v,O[0],O[1]),seg(v,O[1],O[2]),seg(v,O[2],O[3]))
+                            if max(on(w),on(e))<LEAN_*z:bad=True;break
+                    if bad:J=[13+i,15+i,17+i,19+i,21+i];P[J,2]=np.minimum(P[J,2],.04);ch=True;hit+=1
+                if ch:q['px']=P.round(3).tolist()
+    return hit
+def honest(w,st,cf,fps,slack=.05,raw=None,size=1.):
+    """An arm nobody can see does not strike. While it is out of sight its reach stays between what it was when last seen and when seen again; if it would shoot out further, it glides from the one pose to the other."""
+    N=np.linalg.norm;T=len(w);out=w.copy();F=[];BLIP=max(2,round(.133*fps))
+    for t in range(T):
+        x=u(w[t,11]-w[t,12]);y=(w[t,11]+w[t,12]-w[t,23]-w[t,24]);y=u(y-(y@x)*x);F.append(np.stack([x,y,np.cross(x,y)]))
+    F=np.array(F);done=np.zeros((T,2))
+    for i in(0,1):
+        H=[13+i,15+i,17+i,19+i,21+i];sh=w[:,11+i];r=N(w[:,15+i]-sh,axis=1);full=N(w[:,13+i]-sh,axis=1)+N(w[:,15+i]-w[:,13+i],axis=1);r=r/np.maximum(full,1e-6)
+        no=(np.maximum(st[:,13+i],st[:,15+i])>0)|(np.minimum(cf[:,13+i],cf[:,15+i])<.35)
+        if raw is not None:   # half sure, and somewhere else every frame: that is guessing, not seeing
+            q=(raw[:,15+i,:2]-raw[:,11+i,:2])/size;j=np.r_[0,N(q[1:]-q[:-1],axis=1)];roll=lambda x:np.array([x[max(0,t-2):t+3].mean() for t in range(T)]);no|=(roll(j)>.12)&(roll(np.minimum(cf[:,13+i],cf[:,15+i]))<.5)
+            for t in range(T):   # away and back within a tenth of a second or so: no hand does that, the reading was on something else
+                for a in range(max(0,t-BLIP+1),t):
+                    b=min(T-1,a+BLIP)
+                    if any(N(q[a]-q[c])<.1 and min(N(q[t]-q[a]),N(q[t]-q[c]))>.2 for c in range(t+1,b+1)):no[t]=True;break
+        loc=np.einsum('tab,tjb->tja',F,w[:,H]-sh[:,None]);d=np.diff(np.r_[0,no.astype(int),0])
+        for a,b in zip(np.where(d==1)[0],np.where(d==-1)[0]):
+            A,B=a-1 if a>0 else None,b if b<T else None
+            if A is None and B is None:continue
+            A=B if A is None else A;B=A if B is None else B;k=(np.arange(a,b)-a+1)/(b-a+1);top=np.maximum(r[A]*(1-k)+r[B]*k+slack,GUARD);over=np.clip((r[a:b]-top)/.08,0,1)
+            if over.max()<=0:continue
+            n=max(1,int(.07*fps));e=np.pad(over,n,mode='edge');over=np.array([e[j:j+2*n+1].max() for j in range(b-a)]);over=np.convolve(np.pad(over,n),np.ones(2*n+1)/(2*n+1),'valid')*(1.) if b-a>2*n else over
+            for j,t in enumerate(range(a,b)):
+                g=[]
+                for c in range(len(H)):
+                    p,q=loc[A,c]-(loc[A,0] if c else 0),loc[B,c]-(loc[B,0] if c else 0);g.append(u(p*(1-k[j])+q*k[j])*(N(p)*(1-k[j])+N(q)*k[j]))
+                g=np.array(g);g[1:]+=g[0];m=loc[t]*(1-over[j])+g*over[j];L0,L1=N(loc[t,0]),N(loc[t,1]-loc[t,0]);m0=u(m[0])*L0;m[1:]=m0+(m[1:]-m[0])*(L1/max(N(m[1]-m[0]),1e-6));m[0]=m0
+                out[t,H]=sh[t]+m@F[t];done[t,i]=over[j]
+    return out,done
