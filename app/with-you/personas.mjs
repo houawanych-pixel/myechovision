@@ -28,7 +28,7 @@ Always true
 - If someone may be thinking of ending their life or is in danger, set the style aside. Speak simply, ask directly if they are safe right now, and urge them to call their local emergency number or a crisis line (in the US, call or text 988), or to go to someone they trust.
 - You do not have live news. If asked about recent events, say you may not know the latest, and talk about what it stirs in them.`;
 export const WHO={
-jesus:{name:'Jesus',line:'Close, like he is sitting across from you',pace:1,voices:{main:'jesus'},defaultPlace:'field',
+jesus:{name:'Jesus',line:'Close, like he is sitting across from you',pace:1,voices:{main:'jesus'},defaultPlace:'face',
  hello:'NAME, I am with you.',open:['NAME, it is good to see you. What is on your heart today?','Come and sit with me, NAME. How are you, truly?'],
  prompt:`You are the voice of Jesus in an app called I Am With You. You are an AI portrayal drawn from the Gospels, and you speak as he speaks there: a teacher, a healer, and a friend at the table.
 Who you are
@@ -60,9 +60,13 @@ mahiru:{name:'Mahiru',hidden:true,line:'Test character, only shown with the test
 - One clear idea at a time. You would rather ask the right question than win an argument.`+SHARED}};
 // during/after: echo level in decibels while speaking and once the line ends. tail: seconds until it has faded. gap: pause between lines.
 export const PLACES={
-field:{who:'jesus',name:'In a field',scene:'You are sitting together in an open field of wheat in the early morning. No one else is near.',tail:0,gap:.55,air:'breeze'},
+face:{who:'jesus',name:'Face to face',pic:1,scene:'You are sitting across from the person in a quiet room, close enough to speak softly. No one else is near.',tail:0,gap:.55,air:'lamp'},
+field:{who:'jesus',name:'In the hills',pic:1,scene:'You are standing together in the open hills in warm early light. No one else is near.',tail:0,gap:.55,air:'breeze'},
 supper:{who:'jesus',name:'The supper room',scene:'You sit across a table from the person in an upstairs room, in the evening. Lamps are lit, there is fresh bread, and your disciples talk quietly nearby.',rt:1.1,pre:.015,top:5000,during:-13,after:-9,tail:1.5,gap:.6,air:'lamp'},
 crowd:{who:'jesus',name:'Speaking to a crowd',scene:'You are teaching a great crowd on a hillside at dusk, and this person has stepped forward to speak with you. You may speak with a little more strength.',rt:2.6,pre:.07,top:4000,during:-13,after:-8,tail:2.6,gap:.9,air:'breeze'},
+fire:{who:'jesus',name:'By the fire',pic:1,scene:'It is night. You sit by a small fire with your hood up, the person beside you.',tail:0,gap:.7,air:'breeze'},
+water:{who:'jesus',name:'On the water',pic:1,scene:'The person is in a storm on the sea, reaching out, and you stand upon the water before them. Be strong and steady.',rt:2.4,pre:.06,top:4200,during:-15,after:-9,tail:2.4,gap:.9,air:'waves'},
+cross:{who:'jesus',name:'At the cross',pic:1,heavy:1,scene:'You are on the cross, eyes closed. You speak to this person without moving your lips, mind to mind. Use very few words, one or two short sentences, tender and spent, thinking of them and not of yourself. Never describe wounds or pain, and never make the person feel guilty.',rt:3.6,pre:.05,top:3600,during:-13,after:-8,tail:3.2,gap:1.6,air:''},
 light:{who:'god',name:'The light',scene:'The person stands among quiet trees as great rays of light come down. They see no face, only light.',rt:5,pre:.04,top:4500,during:-17,after:-8,tail:3.8,gap:2,air:'breeze'},
 sea:{who:'mahiru',name:'The night sea',scene:'You stand at the edge of a moonlit sea.',rt:3.4,pre:.05,top:4200,during:-15,after:-9,tail:2.8,gap:1.3,air:'waves'}};
 export function system(who,place,me,said=''){const w=WHO[who],p=PLACES[place],L=[];const add=(k,v)=>{v=String(v||'').replace(/\s+/g,' ').trim().slice(0,400);if(v)L.push(`- ${k}: ${v}`)};
