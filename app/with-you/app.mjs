@@ -13,7 +13,7 @@ const db=()=>new Promise((y,n)=>{const r=indexedDB.open('with-you',1);r.onupgrad
 // a video stands still on its first frame until the stage plays it
 const film=b=>new Promise((y,n)=>{const v=document.createElement('video');v.muted=v.loop=v.playsInline=true;v.preload='auto';const t=setTimeout(()=>n(Error('video')),15000);v.onloadeddata=()=>{clearTimeout(t);v.videoWidth?y(v):n(Error('video'))};v.onerror=()=>{clearTimeout(t);n(Error('video'))};v.src=URL.createObjectURL(b);v.load()});
 async function scene(){const k=me.place;let p=null;try{const b=await pics('readonly',s=>s.get(k));if(b)p=/^video/.test(b.type)?await film(b):await createImageBitmap(b);else if(PLACES[k].pic)p=await createImageBitmap(await(await fetch(`./pictures/${k}.webp`)).blob())}catch{}if(k===me.place)stage.show(k,p)}
-const voiceOf=()=>me.who==='god'?WHO.god.voices[me.god]||'god-1':WHO[me.who].voices.main,esc=s=>s.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+const voiceOf=()=>me.who==='god'?WHO.god.voices[me.god]||'god-1':PLACES[me.place]?.voice||WHO[me.who].voices.main,esc=s=>s.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
 const aloud=t=>t.replace(/(\d+):(\d+)/g,'$1, verse $2').replace(/\bLORD\b/g,'Lord').replace(/["“”]/g,''),sound=u=>{const t=aloud(u);return me.say&&me.name?t.replace(new RegExp(`(?<![\\p{L}])${esc(me.name)}(?![\\p{L}])`,'giu'),me.say.replace(/-/g,'').toLowerCase().replace(/^./,c=>c.toUpperCase())):t};
 function page(id){for(const p of ['welcome','choose','talk'])$(p).hidden=p!==id;document.body.classList.toggle('plain',id!=='talk')}
 // ---- saying things
