@@ -41,7 +41,9 @@ function checkIsIOS() {
 function checkIsSafari() {
     return /^((?!chrome|android).)*safari/i.test(navigator.userAgent);
 }
-const LSD_STEPS = 1;
+// Echo Vision change: ?steps= (1 to 12, more is finer) and ?temp= set the quality of the voice.
+const LSD_STEPS = Math.min(12, Math.max(1, Number(EV_PARAMS.get("steps")) || 1));
+const EV_TEMP = Math.min(1.2, Math.max(0.05, Number(EV_PARAMS.get("temp")) || 0.7));
 const RESET_FLOW_STATE_EACH_CHUNK = true;
 const RESET_MIMI_STATE_EACH_CHUNK = true;
 
@@ -989,7 +991,7 @@ async function runGenerationPipeline(voiceName, chunks, framesAfterEos) {
             }
             const shouldStop = eosStep != null && step >= eosStep + framesAfterEos;
 
-            const temperature = 0.7;
+            const temperature = EV_TEMP;
             const std = Math.sqrt(temperature);
             const latentData = new Float32Array(currentLatentDim);
             for (let i = 0; i < currentLatentDim; i++) {
